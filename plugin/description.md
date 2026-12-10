@@ -18,6 +18,8 @@
 每 20–30 分钟改变姿势建议，以及 EU-OSHA 的久坐微休息建议。插件只做提醒，不是医疗建议；
 疼痛持续或加重请就医。
 
+搜索关键词：休息提醒、久坐提醒、护眼提醒、用眼疲劳、眼睛干涩、20-20-20 法则、颈肩拉伸、颈椎放松、腰背伸展、站立活动、微休息、番茄钟、番茄工作法、定时提醒、桌面通知、健康提醒、程序员健康、办公健康、防久坐、手腕拉伸、中英文界面。
+
 反馈：https://github.com/13989182073/openidea-microbreak/issues · luck-one@qq.com
 
 ---
@@ -37,5 +39,7 @@ A lightweight break reminder for screen time and sitting: the 20-20-20 rule for 
 - No network permission, no data leaves your machine
 
 Defaults follow the American Optometric Association's 20-20-20 rule, Mayo Clinic / NHS advice to change posture every 20–30 minutes, and EU-OSHA guidance on micro-breaks from sitting. This plugin only reminds; it is not medical advice. See a clinician if pain persists or worsens.
+
+Search keywords: break reminder, micro break, eye strain, eye fatigue, eye care, dry eyes, 20-20-20 rule, posture, neck, shoulders, lower back, sitting, stand up, stretch reminder, pomodoro, timer, notification, wellness, developer health, office health, RSI, wrist, productivity, focus, bilingual.
 
 Feedback: https://github.com/13989182073/openidea-microbreak/issues · luck-one@qq.com

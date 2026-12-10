@@ -1,7 +1,7 @@
 id = "luckone.microbreak"
 name = "Micro Break 微休息"
 version = "1.0.0"
-description = "轻量的久坐与用眼休息提醒：按 20-20-20 法则护眼，并提醒颈肩、腰背起身活动。"
+description = "轻量的久坐与用眼休息提醒：20-20-20 护眼、颈肩腰背拉伸、微休息定时提醒，支持中英文。"
 description-file = "description.md"
 authors = ["luck-one"]
 license = "Apache-2.0"

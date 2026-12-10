@@ -17,4 +17,6 @@ action menu. A notification with buttons appears when a break is due. Settings:
 
 Defaults follow the American Optometric Association's 20-20-20 rule, Mayo Clinic / NHS advice to change posture every 20–30 minutes, and EU-OSHA guidance on micro-breaks from sitting. This plugin only reminds; it is not medical advice. See a clinician if pain persists or worsens.
 
+Search keywords: break reminder, micro break, eye strain, eye fatigue, eye care, dry eyes, 20-20-20 rule, posture, neck, shoulders, lower back, sitting, stand up, stretch reminder, pomodoro, timer, notification, wellness, developer health, office health, RSI, wrist, productivity, focus, bilingual.
+
 Feedback: https://github.com/13989182073/openidea-microbreak/issues · luck-one@qq.com

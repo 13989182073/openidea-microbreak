@@ -171,14 +171,19 @@ bash build.sh
   实心比细线更醒目。
 - 能力最小化；在 `[capabilities.reasons]` 逐项说明用途；不需要网络就不要申请网络。
 
-### 8.3 中英文（MUST）
+### 8.3 中英文（MUST，面向全球用户）
 
 - `plugin/description.md`（中文默认）+ `plugin/description.en.md`（英文）；
   索引会带 `descriptionLocales`，英文关键词也能搜到。
+- **插件详情页显示的是主文件 `description.md`**，所以 `description.md` 里也必须
+  带一段完整英文概览（入口、功能、默认值、反馈），不能只在 `.en.md` 里写。
 - `plugin/locales/zh-CN.json`：把**英文源字符串**（命令标题、设置分组/字段、
-  能力理由、状态栏 tooltip）翻译成中文。
-- 运行时生成的文本（通知、状态栏）用 `host::locale()` 判断中英文，两套文案都要写。
+  能力理由、状态栏 tooltip）翻译成中文；运行时用 `host::locale()` 判断中英文。
 - README 至少提供中文完整说明；英文概览/搜索词不能缺。
+- **搜索关键词（MUST）**：`description.md` 和 `description.en.md` 末尾各写一行
+  「搜索关键词 / Search keywords」，覆盖：功能同义词、身体部位、使用场景、
+  常见英文缩写、中文口语说法。manifest 的 `description` 一行也要自然带上核心词。
+  市场只索引名称、描述、分类，不写关键词很难被搜到。
 
 ### 8.4 入口与使用说明（MUST）
 
@@ -231,7 +236,8 @@ bash build.sh
 每个插件都要有 `docs/PROMOTION.md`，至少包含：
 
 - 一句话定位 + 目标用户 + 差异点；
-- 中英文搜索关键词（名称/概览里原样出现）；
+- 中英文搜索关键词（名称/概览里原样出现；概览末尾必须有「搜索关键词」一行，
+  覆盖功能、身体部位、场景、同义词、英文缩写）；
 - 截图/GIF 计划（15–25 秒演示：入口 → 通知 → 设置 → 恢复）；
 - 发布渠道：OpenIDEA 社区登记仓库、OpenIDEA Discussions、V2EX/掘金/少数派/知乎/
   小红书/B 站等；英文 X/Reddit/HN；
@@ -242,7 +248,8 @@ bash build.sh
 
 - [ ] GitHub public、Apache-2.0、LICENSE/NOTICE
 - [ ] id `luckone.<name>`、版本 1.0.0、engine ^1.22
-- [ ] 中英文概览 + locales + 运行时双语
+- [ ] 中英文概览（主文件含英文段）+ locales + 运行时双语
+- [ ] 概览末尾有中英文「搜索关键词」，manifest 描述带核心词
 - [ ] 入口说明（含“没有侧栏”这类事实）+ 截图
 - [ ] 联系方式（Issues + 邮箱）四处都有
 - [ ] 单元测试通过、真机验证（含多窗口切换后提醒窗口正确）

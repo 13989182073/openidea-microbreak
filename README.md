@@ -99,6 +99,17 @@ bash build.sh   # 单元测试 + 编译 wasm + 安装到 plugin/dist
 计时用 `host::schedule`，通知用 `host::notify_with_actions`，状态栏用
 `host::set_status_item`。详见 [docs/DESIGN.md](docs/DESIGN.md) 与 [AGENTS.md](AGENTS.md)。
 
+## 搜索关键词
+
+休息提醒、久坐提醒、护眼提醒、用眼疲劳、眼睛干涩、20-20-20 法则、颈肩拉伸、
+颈椎放松、腰背伸展、站立活动、微休息、番茄钟、番茄工作法、定时提醒、桌面通知、
+程序员健康、办公健康、防久坐、手腕拉伸、中英文界面。
+
+Break reminder, micro break, eye strain, eye fatigue, eye care, dry eyes,
+20-20-20 rule, posture, neck, shoulders, lower back, sitting, stand up,
+stretch reminder, pomodoro, timer, notification, wellness, developer health,
+office health, RSI, wrist, productivity, focus, bilingual.
+
 ## 许可证
 
 Apache-2.0，见 [plugin/LICENSE](plugin/LICENSE) 与 [plugin/NOTICE](plugin/NOTICE)。
