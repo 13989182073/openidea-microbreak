@@ -89,19 +89,19 @@ impl Settings {
             Item {
                 care: Care::Eyes,
                 enabled: boolean("eyesEnabled", true),
-                interval_sec: clamp(number("eyesInterval", 20), 5, 240) * 60,
+                interval_sec: clamp(number("eyesInterval", 20), 1, 240) * 60,
                 duration_sec: clamp(number("eyesDuration", 20), 5, 300),
             },
             Item {
                 care: Care::Neck,
                 enabled: boolean("neckEnabled", true),
-                interval_sec: clamp(number("neckInterval", 30), 5, 240) * 60,
+                interval_sec: clamp(number("neckInterval", 30), 1, 240) * 60,
                 duration_sec: clamp(number("neckDuration", 30), 5, 300),
             },
             Item {
                 care: Care::Back,
                 enabled: boolean("backEnabled", true),
-                interval_sec: clamp(number("backInterval", 30), 5, 240) * 60,
+                interval_sec: clamp(number("backInterval", 30), 1, 240) * 60,
                 duration_sec: clamp(number("backDuration", 120), 30, 600),
             },
             Item {
@@ -276,10 +276,27 @@ impl MicroBreak {
         }
     }
 
+    /// Keeps every enabled item within one interval of `now`, so shortening an interval in
+    /// the settings page takes effect immediately instead of waiting out the old deadline.
+    fn clamp_due(&self, state: &mut Persisted, settings: &Settings, now: u64) {
+        for item in settings.enabled() {
+            let max = now + item.interval_sec * 1000;
+            match state.next_due.get_mut(item.care.key()) {
+                Some(due) if *due > max => *due = max,
+                Some(_) => {}
+                None => {
+                    state.next_due.insert(item.care.key().to_string(), max);
+                }
+            }
+        }
+    }
+
     fn on_tick(&mut self) {
         let settings = Settings::load();
         let mut state = self.state();
         let now = now_ms();
+
+        self.clamp_due(&mut state, &settings, now);
 
         if state.paused || state.disabled_until.is_some_and(|until| until > now) {
             self.schedule_next(&state, &settings);
@@ -421,6 +438,7 @@ impl MicroBreak {
         let mut state = self.state();
         let now = now_ms();
         self.reset_missing(&mut state, &settings, now);
+        self.clamp_due(&mut state, &settings, now);
         self.save(&state);
         self.schedule_next(&state, &settings);
     }
@@ -430,14 +448,21 @@ impl Plugin for MicroBreak {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         log("activated");
         // Track which project window the user is working in, so reminders go there.
-        for kind in [EventKind::EditorFocused, EventKind::FileOpened, EventKind::ProjectClosed] {
+        for kind in [
+            EventKind::SettingsChanged,
+            EventKind::EditorFocused,
+            EventKind::FileOpened,
+            EventKind::ProjectClosed,
+        ] {
             if let Err(error) = host::subscribe(kind) {
                 log(&format!("subscribe {}: {error}", kind.name()));
             }
         }
         let settings = Settings::load();
         let mut state = self.state();
-        self.reset_missing(&mut state, &settings, now_ms());
+        let now = now_ms();
+        self.reset_missing(&mut state, &settings, now);
+        self.clamp_due(&mut state, &settings, now);
         self.save(&state);
         self.schedule_next(&state, &settings);
         Ok(())
@@ -572,7 +597,7 @@ mod tests {
             ("neckInterval", json!(9999)),
             ("snoozeMinutes", json!(0)),
         ]);
-        assert_eq!(s.item(Care::Eyes).unwrap().interval_sec, 5 * 60);
+        assert_eq!(s.item(Care::Eyes).unwrap().interval_sec, 60);
         assert_eq!(s.item(Care::Eyes).unwrap().duration_sec, 5);
         assert_eq!(s.item(Care::Neck).unwrap().interval_sec, 240 * 60);
         assert_eq!(s.snooze_min, 1);
@@ -601,6 +626,22 @@ mod tests {
         assert_eq!(state.next_due["neck"], 10_000);
         assert!(state.next_due.contains_key("back"));
         assert!(!state.next_due.contains_key("long"));
+    }
+
+    #[test]
+    fn clamp_due_applies_a_shorter_interval_immediately() {
+        let s = settings(&[
+            ("eyesInterval", json!(2)),
+            ("neckInterval", json!(2)),
+            ("backInterval", json!(2)),
+        ]);
+        let now = 1_000_000;
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".to_string(), now + 20 * 60 * 1000);
+        let plugin = MicroBreak::default();
+        plugin.clamp_due(&mut state, &s, now);
+        assert_eq!(state.next_due["eyes"], now + 2 * 60 * 1000);
+        assert_eq!(state.next_due["neck"], now + 2 * 60 * 1000);
     }
 
     #[test]

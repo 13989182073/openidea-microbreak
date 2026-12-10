@@ -4,7 +4,7 @@
       "type": "boolean", "title": "Enabled", "group": "Eyes · 20-20-20", "default": true
     },
     "eyesInterval": {
-      "type": "integer", "title": "Remind every (minutes)", "group": "Eyes · 20-20-20", "default": 20
+      "type": "integer", "title": "Remind every (minutes)", "group": "Eyes · 20-20-20", "default": 20, "minimum": 1, "maximum": 240
     },
     "eyesDuration": {
       "type": "integer", "title": "Break (seconds)", "group": "Eyes · 20-20-20", "default": 20
@@ -13,7 +13,7 @@
       "type": "boolean", "title": "Enabled", "group": "Neck & shoulders", "default": true
     },
     "neckInterval": {
-      "type": "integer", "title": "Remind every (minutes)", "group": "Neck & shoulders", "default": 30
+      "type": "integer", "title": "Remind every (minutes)", "group": "Neck & shoulders", "default": 30, "minimum": 1, "maximum": 240
     },
     "neckDuration": {
       "type": "integer", "title": "Stretch (seconds)", "group": "Neck & shoulders", "default": 30
@@ -22,7 +22,7 @@
       "type": "boolean", "title": "Enabled", "group": "Lower back · sitting", "default": true
     },
     "backInterval": {
-      "type": "integer", "title": "Remind every (minutes)", "group": "Lower back · sitting", "default": 30
+      "type": "integer", "title": "Remind every (minutes)", "group": "Lower back · sitting", "default": 30, "minimum": 1, "maximum": 240
     },
     "backDuration": {
       "type": "integer", "title": "Move (seconds)", "group": "Lower back · sitting", "default": 120
@@ -31,7 +31,7 @@
       "type": "boolean", "title": "Enabled", "group": "Long break (optional)", "default": false
     },
     "longInterval": {
-      "type": "integer", "title": "Remind every (minutes)", "group": "Long break (optional)", "default": 120
+      "type": "integer", "title": "Remind every (minutes)", "group": "Long break (optional)", "default": 120, "minimum": 30, "maximum": 480
     },
     "longDuration": {
       "type": "integer", "title": "Break (seconds)", "group": "Long break (optional)", "default": 600
@@ -40,13 +40,13 @@
       "type": "boolean", "title": "Enabled", "group": "Wrists (optional)", "default": false
     },
     "wristInterval": {
-      "type": "integer", "title": "Remind every (minutes)", "group": "Wrists (optional)", "default": 45
+      "type": "integer", "title": "Remind every (minutes)", "group": "Wrists (optional)", "default": 45, "minimum": 10, "maximum": 240
     },
     "wristDuration": {
       "type": "integer", "title": "Stretch (seconds)", "group": "Wrists (optional)", "default": 20
     },
     "snoozeMinutes": {
-      "type": "integer", "title": "Snooze (minutes)", "group": "General", "default": 5
+      "type": "integer", "title": "Snooze (minutes)", "group": "General", "default": 5, "minimum": 1, "maximum": 60
     },
     "restartPolicy": {
       "type": "string", "title": "After restarting the IDE", "group": "General",

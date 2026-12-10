@@ -73,7 +73,9 @@ bash build.sh
    弹窗只放**可逆、低代价**的操作（`take-break` / `snooze`）；`pause-hour` /
    `disable-today` / `resume` 这类重操作放状态栏菜单，不放进高频弹窗，避免误点。
 6. **设置页字段**：新增字段必须同时改 `plugin/settings/general.json`、Rust 的
-   `Settings::from_get`、`plugin/locales/zh-CN.json`，并在 Rust 里做范围 clamp。
+   `Settings::from_get`、`plugin/locales/zh-CN.json`，并在 Rust 里做范围 clamp，
+   schema 同步写 `minimum`/`maximum`。改间隔/开关后必须**立即生效**：把启用的
+   `next_due` 限制在 `now + 新间隔` 内，不能继续等旧的下次时间。
 7. **重启策略**：`smart`（未来到期保留、已过期重置）/ `reset`（每次启动重置）。
    `next_due` 用 Unix 毫秒持久化到 storage key `microbreak.state.v1`。
 8. **文案**：中文/英文都写；通知和状态栏用 `host::locale()` 选择，清单/设置文案用

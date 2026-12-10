@@ -93,7 +93,9 @@
 - General：snoozeMinutes、restartPolicy
 
 字段：`*Enabled` 布尔、`*Interval` 整数（分钟）、`*Duration` 整数（秒）。
-Rust 侧对范围做 clamp（间隔 5–240 分钟等），不依赖 schema 校验。
+Rust 侧对范围做 clamp（眼睛/颈肩/腰背 1–240 分钟，长时间 30–480，手腕 10–240，
+延后 1–60），schema 里同步写 `minimum`/`maximum`。修改间隔后把 `next_due`
+限制在 `now + 新间隔` 内，立即生效，不等到旧的下次时间。
 
 ## 文案与语言
 
