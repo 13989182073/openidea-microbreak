@@ -140,3 +140,101 @@ bash build.sh
 2. 最小改动，不要顺手重构。
 3. 改完必须 `bash ship.sh`；测试/推送失败如实报告。
 4. 不确定的地方先问，不要擅自扩大范围（尤其不要加网络、侧栏、账号体系）。
+
+---
+
+## 八、新插件通用规范（MUST，复制到每个新插件）
+
+**以后新建 OpenIDEA 插件都按本节执行，不要每次重新交代。** 新建时以本仓库为模板
+（或复制本文件、`build.sh`、`ship.sh`、`toolchain/setup.sh`、`vendor/`、`.github/`、
+`plugin/` 骨架），然后替换 id、名称、命令、设置和文案。
+
+### 8.1 仓库与许可
+
+- **只用 GitHub**，不用 Gitee；仓库名 `openidea-<plugin>`，public。
+- Apache-2.0；包内保留 `plugin/LICENSE`、`plugin/NOTICE`。
+- `.gitignore` 必须包含：`.secrets/`、`rust/target/`、`toolchain/rust|dl|unpacked|cargo-home/`、
+  日志和临时文件。
+- `AGENTS.md` + `CLAUDE.md` 随仓库提供；`ship.sh` 只推 GitHub 的 `main` 和 `master`。
+
+### 8.2 清单与版本
+
+- 插件 id：`luckone.<name>`，发布者 `luckone`；`engines.openidea = "^1.22"`。
+- **版本从 1.0.0 开始**；每次行为变化按语义化版本递增，并更新 `change-notes`。
+- `description` 一行、可搜索；`description-file = "description.md"`。
+- 图标：20×20 单色 `#6C707E`，描边/填充写在**子元素**上（宿主会丢弃根元素属性），
+  实心比细线更醒目。
+- 能力最小化；在 `[capabilities.reasons]` 逐项说明用途；不需要网络就不要申请网络。
+
+### 8.3 中英文（MUST）
+
+- `plugin/description.md`（中文默认）+ `plugin/description.en.md`（英文）；
+  索引会带 `descriptionLocales`，英文关键词也能搜到。
+- `plugin/locales/zh-CN.json`：把**英文源字符串**（命令标题、设置分组/字段、
+  能力理由、状态栏 tooltip）翻译成中文。
+- 运行时生成的文本（通知、状态栏）用 `host::locale()` 判断中英文，两套文案都要写。
+- README 至少提供中文完整说明；英文概览/搜索词不能缺。
+
+### 8.4 入口与使用说明（MUST）
+
+- **必须写清楚插件出现在哪里**：侧栏/工具窗口/状态栏/命令面板/通知。
+  如果**没有侧栏**，要明确写“不会出现在侧边栏，入口在右下角状态栏”。
+- 写清楚：怎么暂停/恢复、设置页路径、通知按钮各自做什么、首次使用步骤。
+- 概览 `description.md/en.md` 里必须有这段入口说明；不能只靠 README。
+- **必须带截图**：`docs/images/` 放 1–3 张 PNG（主界面/状态栏、通知、设置页），
+  README 用相对路径嵌入；如果不是真机截图（是示意/模拟），图注写“界面示意”。
+- 新插件如果入口隐蔽（状态栏、通知），截图和文字说明是硬性要求，不是可选。
+
+### 8.5 联系方式（MUST）
+
+每个插件的 README、`plugin/README.md`、`plugin/description.md` 和
+`plugin/description.en.md` 都要有：
+
+- GitHub Issues：`https://github.com/13989182073/<repo>/issues`
+- 邮箱：`luck-one@qq.com`
+
+### 8.6 发版规则（MUST）
+
+1. 改完 → 更新版本/`change-notes` → `bash ship.sh "<提交信息>"`（构建、测试、
+   提交、推 GitHub `main` + `master`）。
+2. **发版前先等用户确认**；用户说可以后：
+   - 打 tag `vX.Y.Z` 并推 GitHub；
+   - GitHub Actions `release.yml` 用 `PUBLISHER_KEY` 运行
+     `openidea-plugin pack --publisher luckone`，上传 `.oiplugin` + `SHA256SUMS.txt`；
+   - 核对包内签名/公钥/SHA-256；
+   - 向 `l0ng-ai/openidea-plugins` 提 PR：`publishers/luckone.toml`（首次/换密钥）
+     + `plugins/luckone.<name>.toml`（version/package/sha256）；
+   - 维护者合并后，市场索引约一小时内更新。
+3. 旧版本条目要保留，方便旧 IDE 选择能加载的版本。
+4. **私钥**：本地 `.secrets/luckone.key`，GitHub Actions secret `PUBLISHER_KEY`；
+   绝不提交、绝不在聊天/截图里贴出。泄露时不要用旧密钥背书新密钥，直接申请吊销。
+
+### 8.7 测试与质量
+
+- Rust 单元测试覆盖调度、设置解析、重启策略、文案分支；改逻辑必须跑 `cargo test`。
+- 真机验证通知、状态栏、设置页、定时器；汇报时如实说明跑了什么、结果如何。
+- 核心必须是 Rust `wasm32-wasip2`；不要用 Python / componentize-py（32 instance 上限）。
+
+### 8.8 推广（MUST）
+
+每个插件都要有 `docs/PROMOTION.md`，至少包含：
+
+- 一句话定位 + 目标用户 + 差异点；
+- 中英文搜索关键词（名称/概览里原样出现）；
+- 截图/GIF 计划（15–25 秒演示：入口 → 通知 → 设置 → 恢复）；
+- 发布渠道：OpenIDEA 社区登记仓库、OpenIDEA Discussions、V2EX/掘金/少数派/知乎/
+  小红书/B 站等；英文 X/Reddit/HN；
+- 隐私/免责声明（如健康类插件必须写“不是医疗建议”）；
+- 下载量/issue 反馈的跟踪方式。
+
+### 8.9 新插件自查清单
+
+- [ ] GitHub public、Apache-2.0、LICENSE/NOTICE
+- [ ] id `luckone.<name>`、版本 1.0.0、engine ^1.22
+- [ ] 中英文概览 + locales + 运行时双语
+- [ ] 入口说明（含“没有侧栏”这类事实）+ 截图
+- [ ] 联系方式（Issues + 邮箱）四处都有
+- [ ] 单元测试通过、真机验证
+- [ ] `docs/PROMOTION.md`
+- [ ] `bash ship.sh` 推送 GitHub main/master
+- [ ] 发版前征得用户确认；发版后登记仓库 PR
