@@ -214,6 +214,10 @@ bash build.sh
 - Rust 单元测试覆盖调度、设置解析、重启策略、文案分支；改逻辑必须跑 `cargo test`。
 - 真机验证通知、状态栏、设置页、定时器；汇报时如实说明跑了什么、结果如何。
 - 核心必须是 Rust `wasm32-wasip2`；不要用 Python / componentize-py（32 instance 上限）。
+- **多窗口（MUST）**：一个插件只保留**一个全局计时/状态**，不要按窗口重复计时；
+  到点通知用最近聚焦窗口的 `Project::notify`，订阅 `editor-focused` / `file-opened` /
+  `project-closed` 跟踪窗口，无项目上下文再回退全局通知。启用多窗口路由时先手动
+  切换窗口验证一次，确认提醒只出现在当前项目。
 
 ### 8.8 推广（MUST）
 
@@ -234,7 +238,7 @@ bash build.sh
 - [ ] 中英文概览 + locales + 运行时双语
 - [ ] 入口说明（含“没有侧栏”这类事实）+ 截图
 - [ ] 联系方式（Issues + 邮箱）四处都有
-- [ ] 单元测试通过、真机验证
+- [ ] 单元测试通过、真机验证（含多窗口切换后提醒窗口正确）
 - [ ] `docs/PROMOTION.md`
 - [ ] `bash ship.sh` 推送 GitHub main/master
 - [ ] 发版前征得用户确认；发版后登记仓库 PR

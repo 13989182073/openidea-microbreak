@@ -9,8 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use openidea_plugin::host;
 use openidea_plugin::{
-    register_plugin, Context, Error, Event, Invocation, LogLevel, NotificationAction, NotificationLevel, Plugin,
-    StatusItem,
+    register_plugin, Context, Error, Event, EventKind, Invocation, LogLevel, NotificationAction,
+    NotificationLevel, Plugin, Project, StatusItem,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -169,6 +169,9 @@ struct Persisted {
 pub struct MicroBreak {
     /// Duration of the break started from the notification.
     pending_break_sec: u64,
+    /// Project of the most recently focused window. Reminders are routed there so a
+    /// multi-window setup does not pop them in an unrelated project.
+    last_project: Option<Project>,
 }
 
 impl MicroBreak {
@@ -237,6 +240,23 @@ impl MicroBreak {
         );
     }
 
+    /// Shows a notification in the project window the user last worked in. Falls back to the
+    /// global notification only when no window has been seen yet or that project has closed.
+    fn notify_user(&mut self, title: &str, body: &str, actions: &[NotificationAction]) {
+        if let Some(project) = self.last_project.take() {
+            match project.notify(NotificationLevel::Info, title, body, actions) {
+                Ok(()) => {
+                    self.last_project = Some(project);
+                    return;
+                }
+                Err(error) => log(&format!("notify project: {error}")),
+            }
+        }
+        if let Err(error) = host::notify_with_actions(NotificationLevel::Info, title, body, actions) {
+            log(&format!("notify: {error}"));
+        }
+    }
+
     fn reset_missing(&self, state: &mut Persisted, settings: &Settings, now: u64) {
         for item in settings.enabled() {
             let due = state.next_due.get(item.care.key()).copied();
@@ -299,14 +319,7 @@ impl MicroBreak {
             ),
             NotificationAction::new(t("今天不再提醒", "Not today"), "disable-today"),
         ];
-        if let Err(error) = host::notify_with_actions(
-            NotificationLevel::Info,
-            t("该休息一下了", "Time for a micro break"),
-            &body,
-            &actions,
-        ) {
-            log(&format!("notify: {error}"));
-        }
+        self.notify_user(t("该休息一下了", "Time for a micro break"), &body, &actions);
 
         for care in &due {
             if let Some(item) = settings.item(*care) {
@@ -332,16 +345,16 @@ impl MicroBreak {
         } else {
             format!("Rest for {seconds} seconds: look away, or stand up and move.")
         };
-        let _ = host::notify(NotificationLevel::Info, t("休息一下", "Take a break"), &body);
+        self.notify_user(t("休息一下", "Take a break"), &body, &[]);
         self.set_status(t("休息中", "On break"), &body);
     }
 
     fn on_break_end(&mut self) {
         self.pending_break_sec = 0;
-        let _ = host::notify(
-            NotificationLevel::Info,
+        self.notify_user(
             t("休息结束", "Break over"),
             t("继续工作吧，下一次提醒会照常进行。", "Back to work; the next reminder is still scheduled."),
+            &[],
         );
         let settings = Settings::load();
         let state = self.state();
@@ -368,7 +381,7 @@ impl MicroBreak {
         } else {
             format!("Snoozed for {} minutes.", settings.snooze_min)
         };
-        let _ = host::notify(NotificationLevel::Info, t("稍后提醒", "Snoozed"), &body);
+        self.notify_user(t("稍后提醒", "Snoozed"), &body, &[]);
     }
 
     fn disable_today(&mut self) {
@@ -379,10 +392,10 @@ impl MicroBreak {
         let _ = host::cancel_schedule(TIMER_TICK);
         let _ = host::cancel_schedule(TIMER_BREAK_END);
         self.set_status(t("已暂停", "Paused"), t("今天不再提醒", "Not today"));
-        let _ = host::notify(
-            NotificationLevel::Info,
+        self.notify_user(
             t("今天不再提醒", "Not today"),
             t("明天继续，点击状态栏可以提前恢复。", "See you tomorrow; click the status bar to resume early."),
+            &[],
         );
     }
 
@@ -422,6 +435,12 @@ impl MicroBreak {
 impl Plugin for MicroBreak {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         log("activated");
+        // Track which project window the user is working in, so reminders go there.
+        for kind in [EventKind::EditorFocused, EventKind::FileOpened, EventKind::ProjectClosed] {
+            if let Err(error) = host::subscribe(kind) {
+                log(&format!("subscribe {}: {error}", kind.name()));
+            }
+        }
         let settings = Settings::load();
         let mut state = self.state();
         self.reset_missing(&mut state, &settings, now_ms());
@@ -434,7 +453,10 @@ impl Plugin for MicroBreak {
         host::remove_status_item(STATUS_ID);
     }
 
-    fn run_command(&mut self, id: &str, _ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+    fn run_command(&mut self, id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+        if let Some(project) = ctx.project() {
+            self.last_project = Some(project);
+        }
         match id {
             "take-break" => self.start_break(),
             "snooze" => self.snooze(),
@@ -448,9 +470,15 @@ impl Plugin for MicroBreak {
         Ok(None)
     }
 
-    fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         for event in events {
             match event {
+                Event::EditorFocused(_) | Event::FileOpened(_) => {
+                    if let Some(project) = ctx.project() {
+                        self.last_project = Some(project);
+                    }
+                }
+                Event::ProjectClosed(_) => self.last_project = None,
                 Event::Timer(id) if id == TIMER_TICK => self.on_tick(),
                 Event::Timer(id) if id == TIMER_BREAK_END => self.on_break_end(),
                 Event::Other { kind, .. } if kind == "settings-changed" => self.on_settings_changed(),

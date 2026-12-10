@@ -5,19 +5,26 @@ description = "轻量的久坐与用眼休息提醒：按 20-20-20 法则护眼�
 description-file = "description.md"
 authors = ["luck-one"]
 license = "Apache-2.0"
-change-notes = "1.0.0 — 首个版本：可勾选的护眼/颈肩/腰背提醒，合并通知、状态栏倒计时、重启续计时。"
+change-notes = "1.0.0 — 首个版本：可勾选的护眼/颈肩/腰背提醒，合并通知、状态栏倒计时、重启续计时；多窗口时提醒发到最近聚焦的项目窗口。"
 categories = ["tools"]
 icon = "icon.svg"
 engines.openidea = "^1.22"
 wasm = "dist/plugin.wasm"
-activation = ["on-startup-finished", "on-command:*", "on-event:settings-changed"]
+activation = [
+    "on-startup-finished",
+    "on-command:*",
+    "on-event:settings-changed",
+    "on-event:editor-focused",
+    "on-event:file-opened",
+    "on-event:project-closed",
+]
 
 [capabilities]
 required = ["storage", "events"]
 
 [capabilities.reasons]
 "storage" = "Remember the next reminder time, paused state, and \"Not today\"."
-"events" = "React to settings changes and reschedule immediately."
+"events" = "React to settings changes, and track the focused window so reminders open in the right project."
 
 [[contributes.commands]]
 id = "take-break"
