@@ -42,9 +42,11 @@
 - 到点：收集所有 `next_due <= now + 1s` 的启用项，合并成一条通知；把每项
   `next_due = now + interval`；重新排期。
 - `take-break`：用本次通知里最长的 `duration` 排 `break-end`，到点提示休息结束。
-- `snooze`：所有启用项 `next_due` 后移 `snoozeMinutes`。
-- `disable-today`：`disabled_until = now + 24h`，取消定时器。
-- `pause-hour`：`disabled_until = now + 1h`，取消定时器。
+- `snooze`：优先用持久化的 `pending`（本次通知到期的项），把它们设为 `now + snoozeMinutes`；
+  没有待处理的通知时（状态栏菜单直接点），把每个启用项从各自 `next_due` 后移。
+  `pending` 会随状态一起持久化，实例被回收后点通知按钮仍然按“点击时间 + 延后”计算。
+- `disable-today`：`disabled_until = now + 24h`，**保留一个到期 tick**，到点自动恢复。
+- `pause-hour`：`disabled_until = now + 1h`，同样保留到期 tick，不依赖用户再点编辑器。
 - `resume`：清掉暂停/`disabled_until`；恢复时把已过期项重置。
 - `settings-changed`：重新读取设置、重排。
 - 重启策略：

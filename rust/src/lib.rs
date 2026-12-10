@@ -159,6 +159,10 @@ struct Persisted {
     /// Set by the status bar click.
     #[serde(default)]
     paused: bool,
+    /// Care items of the last notification, persisted so a click that wakes a
+    /// reclaimed instance still snoozes those items from the click time.
+    #[serde(default)]
+    pending: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -319,6 +323,7 @@ impl MicroBreak {
             return;
         }
 
+        state.pending = due.iter().map(|care| care.key().to_string()).collect();
         self.pending_break_sec = due
             .iter()
             .filter_map(|care| settings.item(*care))
@@ -361,6 +366,9 @@ impl MicroBreak {
     }
 
     fn start_break(&mut self) {
+        let mut state = self.state();
+        state.pending.clear();
+        self.save(&state);
         let settings = Settings::load();
         let seconds = if self.pending_break_sec > 0 {
             self.pending_break_sec
@@ -384,7 +392,9 @@ impl MicroBreak {
             &[],
         );
         let settings = Settings::load();
-        let state = self.state();
+        let mut state = self.state();
+        state.pending.clear();
+        self.save(&state);
         self.schedule_next(&state, &settings);
     }
 
@@ -393,36 +403,58 @@ impl MicroBreak {
         let mut state = self.state();
         let now = now_ms();
         let delay = settings.snooze_min * 60 * 1000;
-        for item in settings.enabled() {
-            let due = state
-                .next_due
-                .get(item.care.key())
-                .copied()
-                .unwrap_or(now + item.interval_sec * 1000);
-            state.next_due.insert(item.care.key().to_string(), due.max(now) + delay);
+        if !state.pending.is_empty() {
+            // Notification action: these items were just due and their regular
+            // deadline was already advanced by on_tick — snooze from now.
+            for key in std::mem::take(&mut state.pending) {
+                state.next_due.insert(key, now + delay);
+            }
+        } else {
+            // Menu action without a recent reminder: delay each enabled item from
+            // its own deadline, leaving the relative schedule intact.
+            for item in settings.enabled() {
+                let due = state
+                    .next_due
+                    .get(item.care.key())
+                    .copied()
+                    .unwrap_or(now + item.interval_sec * 1000);
+                state.next_due.insert(item.care.key().to_string(), due.max(now) + delay);
+            }
         }
         self.save(&state);
         self.schedule_next(&state, &settings);
+    }
+
+    fn ack(&mut self) {
+        let mut state = self.state();
+        if !state.pending.is_empty() {
+            state.pending.clear();
+                self.save(&state);
+        }
     }
 
     fn pause_hour(&mut self) {
         let mut state = self.state();
         state.disabled_until = Some(now_ms() + 60 * 60 * 1000);
         state.paused = false;
+        state.pending.clear();
         self.save(&state);
-        let _ = host::cancel_schedule(TIMER_TICK);
         let _ = host::cancel_schedule(TIMER_BREAK_END);
-        self.set_status(t("已暂停", "Paused"), t("1 小时后自动恢复", "Resumes in 1 hour"));
+        // schedule_next keeps a tick armed for the expiry, so reminders resume
+        // even if the user never focuses an editor or opens a file again.
+        let settings = Settings::load();
+        self.schedule_next(&state, &settings);
     }
 
     fn disable_today(&mut self) {
         let mut state = self.state();
         state.disabled_until = Some(now_ms() + 24 * 60 * 60 * 1000);
         state.paused = false;
+        state.pending.clear();
         self.save(&state);
-        let _ = host::cancel_schedule(TIMER_TICK);
         let _ = host::cancel_schedule(TIMER_BREAK_END);
-        self.set_status(t("已暂停", "Paused"), t("今天不再提醒，明天自动恢复", "Not today; resumes tomorrow"));
+        let settings = Settings::load();
+        self.schedule_next(&state, &settings);
     }
 
     fn resume(&mut self) {
@@ -491,7 +523,7 @@ impl Plugin for MicroBreak {
             "disable-today" => self.disable_today(),
             "pause-hour" => self.pause_hour(),
             "resume" => self.resume(),
-            "ack" => {}
+            "ack" => self.ack(),
             "open-settings" => {
                 let _ = host::open_settings(Some("general"));
             }
@@ -639,6 +671,56 @@ mod tests {
         assert_eq!(state.next_due["neck"], 10_000);
         assert!(state.next_due.contains_key("back"));
         assert!(!state.next_due.contains_key("long"));
+    }
+
+    #[test]
+    fn timed_pauses_arm_an_expiry_timer() {
+        let host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = MicroBreak::default();
+        let now = now_ms();
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".into(), now + 20 * 60 * 1000);
+        plugin.save(&state);
+        plugin.pause_hour();
+        let delay = *host.timers().get(TIMER_TICK).expect("pause-hour must schedule a wakeup");
+        assert!((59 * 60 * 1000..=60 * 60 * 1000).contains(&delay), "delay {delay}");
+
+        // Simulate the expiry timer firing: reminders must resume without any
+        // editor-focus/file-open/settings event.
+        let mut state = plugin.state();
+        state.disabled_until = Some(now_ms().saturating_sub(1_000));
+        plugin.save(&state);
+        plugin.on_tick();
+        let resumed = *host.timers().get(TIMER_TICK).expect("reminders must resume after expiry");
+        assert!(resumed <= 60_000, "resumed delay {resumed}");
+
+        let host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = MicroBreak::default();
+        plugin.disable_today();
+        let delay = *host.timers().get(TIMER_TICK).expect("not-today must schedule a wakeup");
+        assert!(delay >= 23 * 60 * 60 * 1000, "delay {delay}");
+    }
+
+    #[test]
+    fn snooze_uses_the_notification_items_and_leaves_others_alone() {
+        let _host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = MicroBreak::default();
+        let now = now_ms();
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".into(), now.saturating_sub(1_000));
+        let neck_due = now + 10 * 60 * 1000;
+        state.next_due.insert("neck".into(), neck_due);
+        plugin.save(&state);
+
+        plugin.on_tick();
+        assert_eq!(plugin.state().pending, vec!["eyes".to_string()]);
+
+        plugin.snooze();
+        let state = plugin.state();
+        let eyes = state.next_due["eyes"];
+        assert!(eyes >= now + 5 * 60 * 1000 && eyes <= now + 5 * 60 * 1000 + 5_000, "eyes at {eyes}");
+        assert_eq!(state.next_due["neck"], neck_due);
+        assert!(state.pending.is_empty());
     }
 
     #[test]
