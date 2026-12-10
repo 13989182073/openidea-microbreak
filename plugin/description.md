@@ -1,7 +1,7 @@
 轻量的久坐与用眼休息提醒：按 20-20-20 法则护眼，并提醒颈肩、腰背起身活动。
 
 **在哪里找到它**：安装后不会出现在左侧边栏。入口在**右下角状态栏**（叶子图标 +
-`休息 19分` 这样的倒计时）；点击可以暂停/继续。到点会弹出带按钮的通知。
+`休息 19分` 这样的倒计时）；点击打开操作菜单。到点会弹出带按钮的通知。
 设置入口：`设置 › 插件 › Micro Break › Reminders`。
 
 - 眼睛：每 20 分钟，看向 6 米外 20 秒（20-20-20 法则）
@@ -19,3 +19,23 @@
 疼痛持续或加重请就医。
 
 反馈：https://github.com/13989182073/openidea-microbreak/issues · luck-one@qq.com
+
+---
+
+**English**
+
+A lightweight break reminder for screen time and sitting: the 20-20-20 rule for your eyes, plus prompts to move your neck, shoulders and lower back.
+
+**Where to find it**: it does not add a sidebar. The entry is the **status bar at the bottom right** (leaf icon plus a countdown such as `Break 19m`); click it to open the action menu. A notification with buttons appears when a break is due. Settings: `Settings › Plugins › Micro Break › Reminders`.
+
+- Eyes: every 20 minutes, look 20 feet away for 20 seconds (20-20-20)
+- Neck & shoulders: every 30 minutes, slow turns and side bends, 15–30 seconds each
+- Lower back: every 30 minutes, stand up and walk for 2 minutes
+- Each reminder can be toggled independently; due reminders merge into one notification
+- The status bar shows the next break; the notification offers Start break / Snooze 5 min / Got it; pause and resume are explicit menu choices
+- One shared timer across project windows; reminders appear in the window you used last
+- No network permission, no data leaves your machine
+
+Defaults follow the American Optometric Association's 20-20-20 rule, Mayo Clinic / NHS advice to change posture every 20–30 minutes, and EU-OSHA guidance on micro-breaks from sitting. This plugin only reminds; it is not medical advice. See a clinician if pain persists or worsens.
+
+Feedback: https://github.com/13989182073/openidea-microbreak/issues · luck-one@qq.com
