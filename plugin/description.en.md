@@ -12,6 +12,7 @@ resume. A notification with buttons appears when a break is due. Settings:
 - The status bar shows the next break and opens an action menu on click; the notification offers only Start break / Snooze 5 min, while pause, not-today and resume are explicit menu choices
 - After the IDE restarts, timing resumes or resets based on how long it was closed; with several project windows there is one shared timer, and reminders appear in the window you used last
 - No network permission, no data leaves your machine
+- Use × to dismiss one notification; "Don't show again" is the IDE's group switch and turns off all plugin notifications
 
 Defaults follow the American Optometric Association's 20-20-20 rule, Mayo Clinic / NHS advice to change posture every 20–30 minutes, and EU-OSHA guidance on micro-breaks from sitting. This plugin only reminds; it is not medical advice. See a clinician if pain persists or worsens.
 
