@@ -72,6 +72,8 @@ bash build.sh
 5. **通知用 `host::notify_with_actions`**；按钮只能引用清单里声明的命令。
    弹窗只放**可逆、低代价**的操作（`take-break` / `snooze`）；`pause-hour` /
    `disable-today` / `resume` 这类重操作放状态栏菜单，不放进高频弹窗，避免误点。
+   宿主会在按钮后追加「不再显示」链接（点了关闭整个插件通知组）且 API 去不掉，
+   所以最后一个按钮放无害的 `ack`（知道了）当缓冲。
 6. **设置页字段**：新增字段必须同时改 `plugin/settings/general.json`、Rust 的
    `Settings::from_get`、`plugin/locales/zh-CN.json`，并在 Rust 里做范围 clamp，
    schema 同步写 `minimum`/`maximum`。改间隔/开关后必须**立即生效**：把启用的

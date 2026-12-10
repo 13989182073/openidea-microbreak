@@ -52,6 +52,11 @@ title = "Micro Break: Resume reminders"
 category = "Micro Break"
 
 [[contributes.commands]]
+id = "ack"
+title = "Micro Break: Dismiss"
+category = "Micro Break"
+
+[[contributes.commands]]
 id = "open-settings"
 title = "Micro Break: Settings"
 category = "Micro Break"

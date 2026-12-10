@@ -343,6 +343,9 @@ impl MicroBreak {
                 },
                 "snooze",
             ),
+            // A harmless third choice: the host puts its "don't show again" link
+            // after the buttons, so this keeps a stray click away from it.
+            NotificationAction::new(t("知道了", "Got it"), "ack"),
         ];
         self.notify_user(t("该休息一下了", "Time for a micro break"), &body, &actions);
 
@@ -482,6 +485,7 @@ impl Plugin for MicroBreak {
             "disable-today" => self.disable_today(),
             "pause-hour" => self.pause_hour(),
             "resume" => self.resume(),
+            "ack" => {}
             "open-settings" => {
                 let _ = host::open_settings(Some("general"));
             }
