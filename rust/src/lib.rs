@@ -1,0 +1,574 @@
+//! Micro Break: a lightweight break reminder for OpenIDEA.
+//!
+//! The plugin is background-only: it schedules a host timer, shows a native
+//! notification when a care item is due, and keeps a small status bar item.
+//! There is no web view and no network capability.
+
+use std::collections::BTreeMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use openidea_plugin::host;
+use openidea_plugin::{
+    register_plugin, Context, Error, Event, Invocation, LogLevel, NotificationAction, NotificationLevel, Plugin,
+    StatusItem,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+const STORAGE_KEY: &str = "microbreak.state.v1";
+const TIMER_TICK: &str = "tick";
+const TIMER_BREAK_END: &str = "break-end";
+const STATUS_ID: &str = "microbreak";
+
+// ---------------------------------------------------------------------------
+// care items and settings
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Care {
+    Eyes,
+    Neck,
+    Back,
+    Long,
+    Wrist,
+}
+
+impl Care {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Eyes => "eyes",
+            Self::Neck => "neck",
+            Self::Back => "back",
+            Self::Long => "long",
+            Self::Wrist => "wrist",
+        }
+    }
+
+    fn instruction(self, zh: bool) -> &'static str {
+        match (self, zh) {
+            (Self::Eyes, true) => "眼睛：看向 6 米外 20 秒（20-20-20 法则），顺便多眨几下眼。",
+            (Self::Eyes, false) => "Eyes: look 20 feet away for 20 seconds (20-20-20), and blink a few times.",
+            (Self::Neck, true) => "颈肩：缓慢转头、侧屈，各保持 15–30 秒，不要用力过猛。",
+            (Self::Neck, false) => {
+                "Neck & shoulders: slowly turn and tilt your head, 15–30 seconds each; never force it."
+            }
+            (Self::Back, true) => "腰背：站起来走 2 分钟，做几次腰背伸展。",
+            (Self::Back, false) => "Lower back: stand up and walk for 2 minutes; add a couple of back extensions.",
+            (Self::Long, true) => "长时间休息：离开屏幕 10 分钟，走动一下。",
+            (Self::Long, false) => "Long break: leave the screen for 10 minutes and move around.",
+            (Self::Wrist, true) => "手腕：伸展前臂和手腕 20 秒。",
+            (Self::Wrist, false) => "Wrists: stretch your forearms and wrists for 20 seconds.",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Item {
+    care: Care,
+    enabled: bool,
+    /// Seconds between reminders.
+    interval_sec: u64,
+    /// Seconds the break should take.
+    duration_sec: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Settings {
+    items: Vec<Item>,
+    snooze_min: u64,
+    /// `true` when "reset" is chosen; otherwise the smart resume/reset policy.
+    reset_on_start: bool,
+}
+
+impl Settings {
+    fn from_get(get: impl Fn(&str) -> Option<Value>) -> Self {
+        let boolean = |key: &str, fallback: bool| get(key).and_then(|v| v.as_bool()).unwrap_or(fallback);
+        let number = |key: &str, fallback: u64| get(key).and_then(|v| v.as_u64()).unwrap_or(fallback);
+
+        let items = vec![
+            Item {
+                care: Care::Eyes,
+                enabled: boolean("eyesEnabled", true),
+                interval_sec: clamp(number("eyesInterval", 20), 5, 240) * 60,
+                duration_sec: clamp(number("eyesDuration", 20), 5, 300),
+            },
+            Item {
+                care: Care::Neck,
+                enabled: boolean("neckEnabled", true),
+                interval_sec: clamp(number("neckInterval", 30), 5, 240) * 60,
+                duration_sec: clamp(number("neckDuration", 30), 5, 300),
+            },
+            Item {
+                care: Care::Back,
+                enabled: boolean("backEnabled", true),
+                interval_sec: clamp(number("backInterval", 30), 5, 240) * 60,
+                duration_sec: clamp(number("backDuration", 120), 30, 600),
+            },
+            Item {
+                care: Care::Long,
+                enabled: boolean("longEnabled", false),
+                interval_sec: clamp(number("longInterval", 120), 30, 480) * 60,
+                duration_sec: clamp(number("longDuration", 600), 60, 1200),
+            },
+            Item {
+                care: Care::Wrist,
+                enabled: boolean("wristEnabled", false),
+                interval_sec: clamp(number("wristInterval", 45), 10, 240) * 60,
+                duration_sec: clamp(number("wristDuration", 20), 5, 120),
+            },
+        ];
+        let reset_on_start = get("restartPolicy").and_then(|v| v.as_str().map(str::to_owned)).as_deref() == Some("reset");
+        Self { items, snooze_min: clamp(number("snoozeMinutes", 5), 1, 60), reset_on_start }
+    }
+
+    fn load() -> Self {
+        Self::from_get(|key| host::setting(key).and_then(|raw| serde_json::from_str::<Value>(&raw).ok()))
+    }
+
+    fn item(&self, care: Care) -> Option<&Item> {
+        self.items.iter().find(|item| item.care == care)
+    }
+
+    fn enabled(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().filter(|item| item.enabled)
+    }
+
+    fn next_due(&self, state: &Persisted) -> Option<(Care, u64)> {
+        self.enabled()
+            .filter_map(|item| state.next_due.get(item.care.key()).map(|due| (item.care, *due)))
+            .min_by_key(|(_, due)| *due)
+    }
+}
+
+fn clamp(value: u64, min: u64, max: u64) -> u64 {
+    value.max(min).min(max)
+}
+
+// ---------------------------------------------------------------------------
+// persisted state
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Persisted {
+    /// Care item key -> Unix milliseconds of the next reminder.
+    #[serde(default)]
+    next_due: BTreeMap<String, u64>,
+    /// Set by "not today": pause until this Unix millisecond time.
+    #[serde(default)]
+    disabled_until: Option<u64>,
+    /// Set by the status bar click.
+    #[serde(default)]
+    paused: bool,
+}
+
+// ---------------------------------------------------------------------------
+// plugin
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+pub struct MicroBreak {
+    /// Duration of the break started from the notification.
+    pending_break_sec: u64,
+}
+
+impl MicroBreak {
+    fn state(&self) -> Persisted {
+        host::storage::get(STORAGE_KEY)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<Persisted>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, state: &Persisted) {
+        if let Ok(raw) = serde_json::to_string(state) {
+            if let Err(error) = host::storage::set(STORAGE_KEY, &raw) {
+                log(&format!("save state: {error}"));
+            }
+        }
+    }
+
+    fn schedule_next(&self, state: &Persisted, settings: &Settings) {
+        let now = now_ms();
+        if let Some(until) = state.disabled_until.filter(|until| *until > now) {
+            let delay = (until - now).min(24 * 60 * 60 * 1000).max(250) as u32;
+            let _ = host::schedule(TIMER_TICK, delay);
+            self.set_status(t("已暂停", "Paused"), t("今天不再提醒", "Not today"));
+            return;
+        }
+        if state.paused {
+            let _ = host::cancel_schedule(TIMER_TICK);
+            self.set_status(t("已暂停", "Paused"), t("点击继续", "Click to resume"));
+            return;
+        }
+        match settings.next_due(state) {
+            None => {
+                let _ = host::cancel_schedule(TIMER_TICK);
+                self.set_status(t("已暂停", "Paused"), t("没有启用的提醒", "No reminders enabled"));
+            }
+            Some((_, due)) => {
+                let delay = due.saturating_sub(now);
+                if delay <= 1_000 {
+                    let _ = host::schedule(TIMER_TICK, 250);
+                    self.set_status(t("该休息了", "Break now"), t("该休息一下了", "Time for a micro break"));
+                } else {
+                    let wake = delay.min(60_000).max(250) as u32;
+                    let _ = host::schedule(TIMER_TICK, wake);
+                    let mins = (delay + 59_999) / 60_000;
+                    let (text, tip) = if is_zh() {
+                        (format!("休息 {mins}分"), format!("下次休息：{mins} 分钟后"))
+                    } else {
+                        (format!("Break {mins}m"), format!("Next break in {mins} min"))
+                    };
+                    self.set_status(&text, &tip);
+                }
+            }
+        }
+    }
+
+    fn set_status(&self, text: &str, tooltip: &str) {
+        host::set_status_item(
+            STATUS_ID,
+            &StatusItem {
+                text: text.to_string(),
+                tooltip: Some(tooltip.to_string()),
+                command: Some("toggle".into()),
+            },
+        );
+    }
+
+    fn reset_missing(&self, state: &mut Persisted, settings: &Settings, now: u64) {
+        for item in settings.enabled() {
+            let due = state.next_due.get(item.care.key()).copied();
+            let reset = due.is_none() || settings.reset_on_start || due.is_some_and(|due| due <= now);
+            if reset {
+                state.next_due.insert(item.care.key().to_string(), now + item.interval_sec * 1000);
+            }
+        }
+    }
+
+    fn on_tick(&mut self) {
+        let settings = Settings::load();
+        let mut state = self.state();
+        let now = now_ms();
+
+        if state.paused || state.disabled_until.is_some_and(|until| until > now) {
+            self.schedule_next(&state, &settings);
+            return;
+        }
+
+        let due: Vec<Care> = settings
+            .enabled()
+            .filter(|item| {
+                state
+                    .next_due
+                    .get(item.care.key())
+                    .is_some_and(|due| *due <= now + 1_000)
+            })
+            .map(|item| item.care)
+            .collect();
+
+        if due.is_empty() {
+            self.schedule_next(&state, &settings);
+            return;
+        }
+
+        self.pending_break_sec = due
+            .iter()
+            .filter_map(|care| settings.item(*care))
+            .map(|item| item.duration_sec)
+            .max()
+            .unwrap_or(20);
+
+        let zh = is_zh();
+        let mut lines = Vec::with_capacity(due.len());
+        for care in &due {
+            lines.push(format!("• {}", care.instruction(zh)));
+        }
+        let body = lines.join("\n");
+        let snooze = settings.snooze_min;
+        let actions = vec![
+            NotificationAction::new(t("开始休息", "Start break"), "take-break"),
+            NotificationAction::new(
+                &if zh {
+                    format!("延后 {snooze} 分钟")
+                } else {
+                    format!("Snooze {snooze} min")
+                },
+                "snooze",
+            ),
+            NotificationAction::new(t("今天不再提醒", "Not today"), "disable-today"),
+        ];
+        if let Err(error) = host::notify_with_actions(
+            NotificationLevel::Info,
+            t("该休息一下了", "Time for a micro break"),
+            &body,
+            &actions,
+        ) {
+            log(&format!("notify: {error}"));
+        }
+
+        for care in &due {
+            if let Some(item) = settings.item(*care) {
+                state
+                    .next_due
+                    .insert(care.key().to_string(), now + item.interval_sec * 1000);
+            }
+        }
+        self.save(&state);
+        self.schedule_next(&state, &settings);
+    }
+
+    fn start_break(&mut self) {
+        let settings = Settings::load();
+        let seconds = if self.pending_break_sec > 0 {
+            self.pending_break_sec
+        } else {
+            settings.enabled().map(|item| item.duration_sec).max().unwrap_or(20)
+        };
+        let _ = host::schedule(TIMER_BREAK_END, (seconds * 1000).clamp(250, 86_400_000) as u32);
+        let body = if is_zh() {
+            format!("休息 {seconds} 秒：看向远处，或起身活动一下。")
+        } else {
+            format!("Rest for {seconds} seconds: look away, or stand up and move.")
+        };
+        let _ = host::notify(NotificationLevel::Info, t("休息一下", "Take a break"), &body);
+        self.set_status(t("休息中", "On break"), &body);
+    }
+
+    fn on_break_end(&mut self) {
+        self.pending_break_sec = 0;
+        let _ = host::notify(
+            NotificationLevel::Info,
+            t("休息结束", "Break over"),
+            t("继续工作吧，下一次提醒会照常进行。", "Back to work; the next reminder is still scheduled."),
+        );
+        let settings = Settings::load();
+        let state = self.state();
+        self.schedule_next(&state, &settings);
+    }
+
+    fn snooze(&mut self) {
+        let settings = Settings::load();
+        let mut state = self.state();
+        let now = now_ms();
+        let delay = settings.snooze_min * 60 * 1000;
+        for item in settings.enabled() {
+            let due = state
+                .next_due
+                .get(item.care.key())
+                .copied()
+                .unwrap_or(now + item.interval_sec * 1000);
+            state.next_due.insert(item.care.key().to_string(), due.max(now) + delay);
+        }
+        self.save(&state);
+        self.schedule_next(&state, &settings);
+        let body = if is_zh() {
+            format!("已延后 {} 分钟。", settings.snooze_min)
+        } else {
+            format!("Snoozed for {} minutes.", settings.snooze_min)
+        };
+        let _ = host::notify(NotificationLevel::Info, t("稍后提醒", "Snoozed"), &body);
+    }
+
+    fn disable_today(&mut self) {
+        let mut state = self.state();
+        state.disabled_until = Some(now_ms() + 24 * 60 * 60 * 1000);
+        state.paused = false;
+        self.save(&state);
+        let _ = host::cancel_schedule(TIMER_TICK);
+        let _ = host::cancel_schedule(TIMER_BREAK_END);
+        self.set_status(t("已暂停", "Paused"), t("今天不再提醒", "Not today"));
+        let _ = host::notify(
+            NotificationLevel::Info,
+            t("今天不再提醒", "Not today"),
+            t("明天继续，点击状态栏可以提前恢复。", "See you tomorrow; click the status bar to resume early."),
+        );
+    }
+
+    fn toggle(&mut self) {
+        let mut state = self.state();
+        let now = now_ms();
+        let paused = state.paused || state.disabled_until.is_some_and(|until| until > now);
+        if paused {
+            state.paused = false;
+            state.disabled_until = None;
+        } else {
+            state.paused = true;
+        }
+        self.save(&state);
+        let settings = Settings::load();
+        if state.paused {
+            let _ = host::cancel_schedule(TIMER_TICK);
+            let _ = host::cancel_schedule(TIMER_BREAK_END);
+            self.set_status(t("已暂停", "Paused"), t("点击继续", "Click to resume"));
+        } else {
+            self.reset_missing(&mut state, &settings, now);
+            self.save(&state);
+            self.schedule_next(&state, &settings);
+        }
+    }
+
+    fn on_settings_changed(&mut self) {
+        let settings = Settings::load();
+        let mut state = self.state();
+        let now = now_ms();
+        self.reset_missing(&mut state, &settings, now);
+        self.save(&state);
+        self.schedule_next(&state, &settings);
+    }
+}
+
+impl Plugin for MicroBreak {
+    fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
+        log("activated");
+        let settings = Settings::load();
+        let mut state = self.state();
+        self.reset_missing(&mut state, &settings, now_ms());
+        self.save(&state);
+        self.schedule_next(&state, &settings);
+        Ok(())
+    }
+
+    fn deactivate(&mut self) {
+        host::remove_status_item(STATUS_ID);
+    }
+
+    fn run_command(&mut self, id: &str, _ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+        match id {
+            "take-break" => self.start_break(),
+            "snooze" => self.snooze(),
+            "disable-today" => self.disable_today(),
+            "toggle" => self.toggle(),
+            "open-settings" => {
+                let _ = host::open_settings(Some("general"));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
+        for event in events {
+            match event {
+                Event::Timer(id) if id == TIMER_TICK => self.on_tick(),
+                Event::Timer(id) if id == TIMER_BREAK_END => self.on_break_end(),
+                Event::Other { kind, .. } if kind == "settings-changed" => self.on_settings_changed(),
+                _ => {}
+            }
+        }
+    }
+}
+
+register_plugin!(MicroBreak);
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn is_zh() -> bool {
+    host::locale().to_ascii_lowercase().starts_with("zh")
+}
+
+fn t(zh: &'static str, en: &'static str) -> &'static str {
+    if is_zh() { zh } else { en }
+}
+
+fn log(message: &str) {
+    host::log(LogLevel::Info, &format!("microbreak: {message}"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn settings(values: &[(&str, Value)]) -> Settings {
+        Settings::from_get(|key| values.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()))
+    }
+
+    #[test]
+    fn defaults_match_the_researched_schedule() {
+        let s = settings(&[]);
+        let eyes = s.item(Care::Eyes).unwrap();
+        assert!(eyes.enabled);
+        assert_eq!(eyes.interval_sec, 20 * 60);
+        assert_eq!(eyes.duration_sec, 20);
+        let neck = s.item(Care::Neck).unwrap();
+        assert_eq!(neck.interval_sec, 30 * 60);
+        assert_eq!(neck.duration_sec, 30);
+        let back = s.item(Care::Back).unwrap();
+        assert_eq!(back.interval_sec, 30 * 60);
+        assert_eq!(back.duration_sec, 120);
+        assert!(!s.item(Care::Long).unwrap().enabled);
+        assert!(!s.item(Care::Wrist).unwrap().enabled);
+        assert_eq!(s.snooze_min, 5);
+        assert!(!s.reset_on_start);
+    }
+
+    #[test]
+    fn invalid_settings_are_clamped() {
+        let s = settings(&[
+            ("eyesInterval", json!(0)),
+            ("eyesDuration", json!(0)),
+            ("neckInterval", json!(9999)),
+            ("snoozeMinutes", json!(0)),
+        ]);
+        assert_eq!(s.item(Care::Eyes).unwrap().interval_sec, 5 * 60);
+        assert_eq!(s.item(Care::Eyes).unwrap().duration_sec, 5);
+        assert_eq!(s.item(Care::Neck).unwrap().interval_sec, 240 * 60);
+        assert_eq!(s.snooze_min, 1);
+    }
+
+    #[test]
+    fn next_due_picks_the_earliest_enabled_item() {
+        let s = settings(&[]);
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".into(), 2_000);
+        state.next_due.insert("neck".into(), 1_000);
+        state.next_due.insert("long".into(), 500); // disabled
+        assert_eq!(s.next_due(&state), Some((Care::Neck, 1_000)));
+    }
+
+    #[test]
+    fn reset_missing_keeps_future_deadlines_and_resets_past_ones() {
+        let s = settings(&[]);
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".into(), 500);
+        state.next_due.insert("neck".into(), 10_000);
+        let now = 1_000;
+        let plugin = MicroBreak::default();
+        plugin.reset_missing(&mut state, &s, now);
+        assert_eq!(state.next_due["eyes"], now + 20 * 60 * 1000);
+        assert_eq!(state.next_due["neck"], 10_000);
+        assert!(state.next_due.contains_key("back"));
+        assert!(!state.next_due.contains_key("long"));
+    }
+
+    #[test]
+    fn reset_policy_resets_future_deadlines_too() {
+        let s = settings(&[("restartPolicy", json!("reset"))]);
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".into(), 999_999);
+        let mut plugin = MicroBreak::default();
+        let now = 1_000;
+        plugin.reset_missing(&mut state, &s, now);
+        assert_eq!(state.next_due["eyes"], now + 20 * 60 * 1000);
+    }
+
+    #[test]
+    fn instructions_cover_all_five_items_in_both_languages() {
+        for care in [Care::Eyes, Care::Neck, Care::Back, Care::Long, Care::Wrist] {
+            assert!(!care.instruction(true).is_empty());
+            assert!(!care.instruction(false).is_empty());
+            assert_ne!(care.instruction(true), care.instruction(false));
+        }
+    }
+}

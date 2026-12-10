@@ -1,0 +1,12 @@
+A lightweight break reminder for screen time and sitting: the 20-20-20 rule for your eyes, plus prompts to move your neck, shoulders and lower back.
+
+- Eyes: every 20 minutes, look 20 feet away for 20 seconds (20-20-20)
+- Neck & shoulders: every 30 minutes, slow turns and side bends, 15–30 seconds each
+- Lower back: every 30 minutes, stand up and walk for 2 minutes
+- Each reminder can be toggled independently; due reminders are combined into one notification
+- The status bar shows the next break; the notification offers Start break / Snooze 5 min / Not today
+- After the IDE restarts, timing resumes or resets based on how long it was closed; no network permission, no data leaves your machine
+
+Defaults follow the American Optometric Association's 20-20-20 rule, Mayo Clinic / NHS advice to change posture every 20–30 minutes, and EU-OSHA guidance on micro-breaks from sitting. This plugin only reminds; it is not medical advice. See a clinician if pain persists or worsens.
+
+Feedback: https://github.com/13989182073/openidea-microbreak/issues · luck-one@qq.com

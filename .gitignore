@@ -1,0 +1,9 @@
+rust/target/
+toolchain/rust/
+toolchain/dl/
+toolchain/unpacked/
+toolchain/cargo-home/
+.secrets/
+*.log
+.DS_Store
+Thumbs.db

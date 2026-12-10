@@ -1,0 +1,11 @@
+Micro Break for OpenIDEA
+========================
+
+The OpenIDEA plugin API and the vendored Rust SDK in ../vendor/openidea-plugin
+are from OpenIDEA (https://github.com/l0ng-ai/openidea), licensed under the
+Apache License 2.0.
+
+The default reminder intervals follow public guidance from the American
+Optometric Association (20-20-20), Mayo Clinic / NHS (change posture every
+20–30 minutes) and EU-OSHA (micro-breaks from sitting). See README.md for the
+sources. This plugin is a reminder, not medical advice.

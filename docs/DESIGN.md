@@ -1,0 +1,98 @@
+# Micro Break 设计
+
+## 目标
+
+在 OpenIDEA 里做一个**纯后台**的休息提醒：到点弹一条带按钮的通知，提醒护眼、
+颈肩和腰背活动；状态栏显示下次休息；一个设置页管理所有提醒项。
+
+不做什么：
+
+- 不做侧栏面板、仪表盘、统计图表。
+- 不做账号、云同步、遥测。
+- 不联网（零网络权限）。
+- 不写医疗承诺，只做提醒。
+
+## 默认值（有依据）
+
+| 项目 | 间隔 | 单次 | 默认 | 依据 |
+|---|---|---|---|---|
+| 眼睛 | 20 分钟 | 20 秒，看 6 米外，多眨眼 | 开 | AOA 20-20-20；Mayo Clinic |
+| 颈肩 | 30 分钟 | 30 秒，转头/侧屈各 15–30 秒 | 开 | Mayo/NHS 每 20–30 分钟改变姿势；Radwan 2022 |
+| 腰背 | 30 分钟 | 2 分钟起身走动 | 开 | EU-OSHA；BMC 2024 主动休息 RCT |
+| 长时间休息 | 120 分钟 | 10 分钟 | 关 | AOA 每 2 小时 15 分钟；EU-OSHA |
+| 手腕 | 45 分钟 | 20 秒 | 关 | 常见 RSI 建议（无强证据，默认关） |
+
+证据边界：颈肩"预防疼痛"的高质量证据确定性很低（Cochrane 2025），所以文案只写
+"提醒活动"，不写"治疗/矫正"。
+
+## 调度
+
+状态（storage `microbreak.state.v1`）：
+
+```json
+{
+  "next_due": {"eyes": 1765340000000, "neck": 1765340600000},
+  "disabled_until": null,
+  "paused": false
+}
+```
+
+- 只给启用项排期；`next_due` 是 Unix 毫秒。
+- 一个 `tick` 定时器：醒来后找最早到期的项；为了状态栏倒计时，最多 60 秒醒一次。
+- 到点：收集所有 `next_due <= now + 1s` 的启用项，合并成一条通知；把每项
+  `next_due = now + interval`；重新排期。
+- `take-break`：用本次通知里最长的 `duration` 排 `break-end`，到点提示休息结束。
+- `snooze`：所有启用项 `next_due` 后移 `snoozeMinutes`。
+- `disable-today`：`disabled_until = now + 24h`，取消定时器。
+- `toggle`：暂停/恢复；恢复时把已过期项重置。
+- `settings-changed`：重新读取设置、重排。
+- 重启策略：
+  - `smart`（默认）：未来到期保留；已过期重置为 `now + interval`；不补弹。
+  - `reset`：每次启动全部重置。
+- 工作时段：v0.1 不做（WASI 没有本地时区）；用暂停/恢复代替，后续再评估。
+
+## 通知
+
+标题：`该休息一下了` / `Time for a micro break`。
+
+正文：只列本次到期的项，每行一条可执行动作；眼睛那条必须带 20-20-20 原文。
+
+按钮：
+
+- `开始休息` → `take-break`
+- `延后 N 分钟` → `snooze`
+- `今天不再提醒` → `disable-today`
+
+通知从窗口无关的定时器发出，所有窗口都会看到；按钮在触发它的窗口里执行。
+
+## 状态栏
+
+- id `microbreak`，清单里先声明，代码用 `set_status_item` 更新文字。
+- 显示 `休息 19分` / `Break 19m`；到期显示 `该休息了` / `Break now`；
+  暂停显示 `已暂停` / `Paused`。
+- 点击 → `toggle`（暂停/恢复）。tooltip 给出下次休息的相对时间。
+
+## 设置页
+
+`plugin/settings/general.json`，分组：
+
+- Eyes · 20-20-20 / Neck & shoulders / Lower back · sitting
+- Long break (optional) / Wrists (optional)
+- General：snoozeMinutes、restartPolicy
+
+字段：`*Enabled` 布尔、`*Interval` 整数（分钟）、`*Duration` 整数（秒）。
+Rust 侧对范围做 clamp（间隔 5–240 分钟等），不依赖 schema 校验。
+
+## 文案与语言
+
+- 通知/状态栏：`host::locale()` 选择中英文。
+- 清单/设置页：英文为源，`locales/zh-CN.json` 翻译。
+- 概览：`description.md`（中文默认）+ `description.en.md`；市场索引会带
+  `descriptionLocales`，英文搜索词也能命中。
+
+## 风险
+
+- `SystemTime::now()` 依赖 WASI 时钟；宿主提供时钟，但需要在真机验证。
+- 通知是系统通知，不是全屏弹窗；用户可能忽略。v0.1 接受。
+- 用户关闭 IDE 时不会提醒；这是设计限制，不引入常驻服务。
+- 宿主 API 仍是预览版；升级 OpenIDEA 时整体替换 vendor SDK 并回归。

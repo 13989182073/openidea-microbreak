@@ -1,0 +1,56 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (wasm32-wasip2)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip2
+
+      - name: Test and build
+        run: |
+          cargo test --manifest-path rust/Cargo.toml
+          cargo build --release --manifest-path rust/Cargo.toml --target wasm32-wasip2
+          mkdir -p plugin/dist
+          cp rust/target/wasm32-wasip2/release/openidea_microbreak.wasm plugin/dist/plugin.wasm
+
+      - name: Install openidea-plugin
+        run: |
+          curl -fsSL -o openidea-plugin.gz \
+            https://github.com/l0ng-ai/openidea/releases/download/v0.1.59/openidea-plugin-linux-x86_64.gz
+          gunzip -c openidea-plugin.gz > openidea-plugin
+          chmod +x openidea-plugin
+          ./openidea-plugin --version
+
+      - name: Package and sign
+        env:
+          PUBLISHER_KEY: ${{ secrets.PUBLISHER_KEY }}
+        run: |
+          test -n "$PUBLISHER_KEY"
+          printf '%s' "$PUBLISHER_KEY" | tr -d '[:space:]' > publisher.key
+          VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' plugin/plugin.toml | head -1)"
+          mkdir -p dist
+          ./openidea-plugin pack plugin --key publisher.key --publisher luckone \
+            --out "dist/luckone.microbreak-${VERSION}.oiplugin"
+          rm -f publisher.key
+          sha256sum dist/luckone.microbreak-*.oiplugin | tee dist/SHA256SUMS.txt
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/luckone.microbreak-*.oiplugin
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
