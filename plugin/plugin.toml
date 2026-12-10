@@ -47,6 +47,7 @@ category = "Micro Break"
 [[contributes.statusBar]]
 id = "microbreak"
 text = "Micro Break"
+icon = "status-icon.svg"
 tooltip = "Micro Break: click to pause/resume"
 command = "toggle"
 
