@@ -69,8 +69,9 @@ bash build.sh
 3. **不要做成侧栏面板**。保持纯后台：状态栏 + 通知 + 设置页。
 4. **计时用 `host::schedule` / `Event::Timer`**（API 1.21，空闲回收后仍保留）。
    不要自己起线程或轮询。
-5. **通知用 `host::notify_with_actions`**；按钮只能引用清单里声明的命令
-   （`take-break` / `snooze` / `disable-today`）。
+5. **通知用 `host::notify_with_actions`**；按钮只能引用清单里声明的命令。
+   弹窗只放**可逆、低代价**的操作（`take-break` / `snooze`）；`pause-hour` /
+   `disable-today` / `resume` 这类重操作放状态栏菜单，不放进高频弹窗，避免误点。
 6. **设置页字段**：新增字段必须同时改 `plugin/settings/general.json`、Rust 的
    `Settings::from_get`、`plugin/locales/zh-CN.json`，并在 Rust 里做范围 clamp。
 7. **重启策略**：`smart`（未来到期保留、已过期重置）/ `reset`（每次启动重置）。
@@ -180,6 +181,8 @@ bash build.sh
 - **必须写清楚插件出现在哪里**：侧栏/工具窗口/状态栏/命令面板/通知。
   如果**没有侧栏**，要明确写“不会出现在侧边栏，入口在右下角状态栏”。
 - 写清楚：怎么暂停/恢复、设置页路径、通知按钮各自做什么、首次使用步骤。
+- 通知按钮只放可逆的低代价操作；「今天不再提醒」这类重操作放状态栏菜单，
+  不和高频按钮挤在一起。
 - 概览 `description.md/en.md` 里必须有这段入口说明；不能只靠 README。
 - **必须带截图**：`docs/images/` 放 1–3 张 PNG（主界面/状态栏、通知、设置页），
   README 用相对路径嵌入；如果不是真机截图（是示意/模拟），图注写“界面示意”。

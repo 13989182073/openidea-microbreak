@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use openidea_plugin::host;
 use openidea_plugin::{
     register_plugin, Context, Error, Event, EventKind, Invocation, LogLevel, NotificationAction,
-    NotificationLevel, Plugin, Project, StatusItem,
+    NotificationLevel, Plugin, Project, StatusItem, StatusMenuEntry,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -196,7 +196,15 @@ impl MicroBreak {
         if let Some(until) = state.disabled_until.filter(|until| *until > now) {
             let delay = (until - now).min(24 * 60 * 60 * 1000).max(250) as u32;
             let _ = host::schedule(TIMER_TICK, delay);
-            self.set_status(t("已暂停", "Paused"), t("今天不再提醒", "Not today"));
+            let mins = (until - now + 59_999) / 60_000;
+            let tip = if mins >= 24 * 60 {
+                t("今天不再提醒，明天自动恢复", "Not today; resumes tomorrow").to_string()
+            } else if is_zh() {
+                format!("{mins} 分钟后自动恢复")
+            } else {
+                format!("Resumes in {mins} min")
+            };
+            self.set_status(t("已暂停", "Paused"), &tip);
             return;
         }
         if state.paused {
@@ -230,14 +238,15 @@ impl MicroBreak {
     }
 
     fn set_status(&self, text: &str, tooltip: &str) {
-        host::set_status_item(
-            STATUS_ID,
-            &StatusItem {
-                text: text.to_string(),
-                tooltip: Some(tooltip.to_string()),
-                command: Some("toggle".into()),
-            },
-        );
+        let item = StatusItem {
+            text: text.to_string(),
+            tooltip: Some(tooltip.to_string()),
+            command: None,
+        };
+        if let Err(error) = host::set_status_item_menu(STATUS_ID, &item, &self.status_menu()) {
+            log(&format!("status menu: {error}"));
+            host::set_status_item(STATUS_ID, &item);
+        }
     }
 
     /// Shows a notification in the project window the user last worked in. Falls back to the
@@ -317,7 +326,6 @@ impl MicroBreak {
                 },
                 "snooze",
             ),
-            NotificationAction::new(t("今天不再提醒", "Not today"), "disable-today"),
         ];
         self.notify_user(t("该休息一下了", "Time for a micro break"), &body, &actions);
 
@@ -345,7 +353,6 @@ impl MicroBreak {
         } else {
             format!("Rest for {seconds} seconds: look away, or stand up and move.")
         };
-        self.notify_user(t("休息一下", "Take a break"), &body, &[]);
         self.set_status(t("休息中", "On break"), &body);
     }
 
@@ -376,12 +383,16 @@ impl MicroBreak {
         }
         self.save(&state);
         self.schedule_next(&state, &settings);
-        let body = if is_zh() {
-            format!("已延后 {} 分钟。", settings.snooze_min)
-        } else {
-            format!("Snoozed for {} minutes.", settings.snooze_min)
-        };
-        self.notify_user(t("稍后提醒", "Snoozed"), &body, &[]);
+    }
+
+    fn pause_hour(&mut self) {
+        let mut state = self.state();
+        state.disabled_until = Some(now_ms() + 60 * 60 * 1000);
+        state.paused = false;
+        self.save(&state);
+        let _ = host::cancel_schedule(TIMER_TICK);
+        let _ = host::cancel_schedule(TIMER_BREAK_END);
+        self.set_status(t("已暂停", "Paused"), t("1 小时后自动恢复", "Resumes in 1 hour"));
     }
 
     fn disable_today(&mut self) {
@@ -391,35 +402,18 @@ impl MicroBreak {
         self.save(&state);
         let _ = host::cancel_schedule(TIMER_TICK);
         let _ = host::cancel_schedule(TIMER_BREAK_END);
-        self.set_status(t("已暂停", "Paused"), t("今天不再提醒", "Not today"));
-        self.notify_user(
-            t("今天不再提醒", "Not today"),
-            t("明天继续，点击状态栏可以提前恢复。", "See you tomorrow; click the status bar to resume early."),
-            &[],
-        );
+        self.set_status(t("已暂停", "Paused"), t("今天不再提醒，明天自动恢复", "Not today; resumes tomorrow"));
     }
 
-    fn toggle(&mut self) {
+    fn resume(&mut self) {
         let mut state = self.state();
         let now = now_ms();
-        let paused = state.paused || state.disabled_until.is_some_and(|until| until > now);
-        if paused {
-            state.paused = false;
-            state.disabled_until = None;
-        } else {
-            state.paused = true;
-        }
-        self.save(&state);
+        state.paused = false;
+        state.disabled_until = None;
         let settings = Settings::load();
-        if state.paused {
-            let _ = host::cancel_schedule(TIMER_TICK);
-            let _ = host::cancel_schedule(TIMER_BREAK_END);
-            self.set_status(t("已暂停", "Paused"), t("点击继续", "Click to resume"));
-        } else {
-            self.reset_missing(&mut state, &settings, now);
-            self.save(&state);
-            self.schedule_next(&state, &settings);
-        }
+        self.reset_missing(&mut state, &settings, now);
+        self.save(&state);
+        self.schedule_next(&state, &settings);
     }
 
     fn on_settings_changed(&mut self) {
@@ -461,7 +455,8 @@ impl Plugin for MicroBreak {
             "take-break" => self.start_break(),
             "snooze" => self.snooze(),
             "disable-today" => self.disable_today(),
-            "toggle" => self.toggle(),
+            "pause-hour" => self.pause_hour(),
+            "resume" => self.resume(),
             "open-settings" => {
                 let _ = host::open_settings(Some("general"));
             }
@@ -507,6 +502,34 @@ fn is_zh() -> bool {
 
 fn t(zh: &'static str, en: &'static str) -> &'static str {
     if is_zh() { zh } else { en }
+}
+
+impl MicroBreak {
+    /// The status bar menu: explicit actions instead of a click that silently pauses.
+    fn status_menu(&self) -> Vec<StatusMenuEntry> {
+        let snooze = Settings::load().snooze_min;
+        let snooze_label = if is_zh() {
+            format!("延后 {snooze} 分钟")
+        } else {
+            format!("Snooze {snooze} min")
+        };
+        let state = self.state();
+        let paused = state.paused || state.disabled_until.is_some_and(|until| until > now_ms());
+        let mut menu = vec![
+            StatusMenuEntry::action(t("开始休息", "Start break"), "take-break"),
+            StatusMenuEntry::action(snooze_label, "snooze"),
+            StatusMenuEntry::Separator,
+        ];
+        if paused {
+            menu.push(StatusMenuEntry::action(t("恢复提醒", "Resume reminders"), "resume"));
+        } else {
+            menu.push(StatusMenuEntry::action(t("暂停 1 小时", "Pause for 1 hour"), "pause-hour"));
+            menu.push(StatusMenuEntry::action(t("今天不再提醒", "Not today"), "disable-today"));
+        }
+        menu.push(StatusMenuEntry::Separator);
+        menu.push(StatusMenuEntry::action(t("设置", "Settings"), "open-settings"));
+        menu
+    }
 }
 
 fn log(message: &str) {

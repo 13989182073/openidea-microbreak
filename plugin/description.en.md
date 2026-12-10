@@ -9,7 +9,7 @@ resume. A notification with buttons appears when a break is due. Settings:
 - Neck & shoulders: every 30 minutes, slow turns and side bends, 15–30 seconds each
 - Lower back: every 30 minutes, stand up and walk for 2 minutes
 - Each reminder can be toggled independently; due reminders are combined into one notification
-- The status bar shows the next break; the notification offers Start break / Snooze 5 min / Not today
+- The status bar shows the next break and opens an action menu on click; the notification offers only Start break / Snooze 5 min, while pause, not-today and resume are explicit menu choices
 - After the IDE restarts, timing resumes or resets based on how long it was closed; with several project windows there is one shared timer, and reminders appear in the window you used last
 - No network permission, no data leaves your machine
 
