@@ -436,6 +436,12 @@ impl MicroBreak {
         self.schedule_next(&state, &settings);
     }
 
+    fn refresh_status(&self) {
+        let settings = Settings::load();
+        let state = self.state();
+        self.schedule_next(&state, &settings);
+    }
+
     fn on_settings_changed(&mut self) {
         let settings = Settings::load();
         let mut state = self.state();
@@ -501,6 +507,9 @@ impl Plugin for MicroBreak {
                     if let Some(project) = ctx.project() {
                         self.last_project = Some(project);
                     }
+                    // Refresh the status text/menu so a language change shows up as
+                    // soon as the user is back in an editor, not only on the next tick.
+                    self.refresh_status();
                 }
                 Event::ProjectClosed(_) => self.last_project = None,
                 Event::Timer(id) if id == TIMER_TICK => self.on_tick(),
