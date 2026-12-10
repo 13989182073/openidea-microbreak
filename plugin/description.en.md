@@ -1,5 +1,10 @@
 A lightweight break reminder for screen time and sitting: the 20-20-20 rule for your eyes, plus prompts to move your neck, shoulders and lower back.
 
+**Where to find it**: it does not add a sidebar. The entry is the **status bar at the
+bottom right** (a leaf plus a countdown such as `Break 19m`); click it to pause or
+resume. A notification with buttons appears when a break is due. Settings:
+`Settings › Plugins › Micro Break › Reminders`.
+
 - Eyes: every 20 minutes, look 20 feet away for 20 seconds (20-20-20)
 - Neck & shoulders: every 30 minutes, slow turns and side bends, 15–30 seconds each
 - Lower back: every 30 minutes, stand up and walk for 2 minutes

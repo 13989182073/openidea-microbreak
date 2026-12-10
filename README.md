@@ -5,6 +5,22 @@
 
 OpenIDEA 插件。适合每天长时间盯着屏幕写代码 / 看文档的人。
 
+## 在哪里找到它
+
+**它不会出现在左侧边栏。** 安装后入口在**右下角状态栏**：
+
+![状态栏里的 Micro Break](docs/images/mb_status.png)
+
+点击状态栏项暂停 / 继续；到点会弹出带按钮的通知：
+
+![休息通知](docs/images/mb_notification.png)
+
+设置：`设置 › 插件 › Micro Break › Reminders`：
+
+![设置页](docs/images/mb_settings.png)
+
+> 截图为界面示意，实际颜色和位置会随 IDE 主题和版本略有差异。
+
 ## 它做什么
 
 到点时弹一条**带按钮**的置顶通知，而不是一个需要你打开的面板：
