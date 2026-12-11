@@ -126,16 +126,83 @@ bash build.sh
 
 ---
 
-## 六、发布
+## 六、发布（AI 全程操作，不需要用户点网页）
 
-1. 改 `plugin/plugin.toml` 版本 + `change-notes`。
-2. `bash ship.sh`。
-3. 打 tag 并推 GitHub：`git tag v0.1.0 && git push origin v0.1.0`。
-4. GitHub Actions 的 `release` workflow 用 `PUBLISHER_KEY` 签名打包并创建 Release。
-5. 向 `l0ng-ai/openidea-plugins` 提 PR，追加版本（见 `docs/PROMOTION.md`）。
+行为有变化、版本号递增并 `bash ship.sh` 之后，**AI 继续完成下面的发版与上架**；
+用户不需要打 tag、等 GitHub Actions，或去登记仓库点网页。GitHub token 从本机
+git 凭据管理器读取（只用于 GitHub API）；签名私钥不在仓库里，`.oiplugin` 由
+GitHub Actions 用 `PUBLISHER_KEY` 自动签名。
 
-私钥在本地 `.secrets/luckone.key`（已 gitignore）；对应 GitHub secret
-`PUBLISHER_KEY`。绝不提交或外发。
+1. **打 tag 并推送**（tag 必须等于 `plugin/plugin.toml` 的 `version`，且不能重复）：
+
+   ```bash
+   VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' plugin/plugin.toml | head -1)
+   git tag "v$VERSION"
+   git push origin "v$VERSION"
+   ```
+
+   GitHub Actions `release.yml` 会跑测试、编译、签名，并创建 Release。
+
+2. **等待并校验签名包**（网络偶尔重置，用 15 秒间隔重试，最多约 10 分钟）：
+
+   ```bash
+   BASE="https://github.com/13989182073/openidea-microbreak/releases/download/v$VERSION"
+   curl -fsSL -o "/tmp/luckone.microbreak-$VERSION.oiplugin" "$BASE/luckone.microbreak-$VERSION.oiplugin"
+   curl -fsSL -o /tmp/SHA256SUMS.txt "$BASE/SHA256SUMS.txt"
+   sha256sum "/tmp/luckone.microbreak-$VERSION.oiplugin"   # 必须与 SHA256SUMS 一致
+   unzip -p "/tmp/luckone.microbreak-$VERSION.oiplugin" plugin.toml | head -8  # 核对版本/change-notes
+   ```
+
+3. **更新登记仓库**。本地 clone：`D:\code\openidea-plugins-registry`
+   （`origin` = 你的 fork `13989182073/openidea-plugins`，
+   `upstream` = `l0ng-ai/openidea-plugins`）：
+
+   ```bash
+   git fetch upstream
+   git checkout -b "add-luckone-microbreak-$VERSION" upstream/main   # 已有同名分支则切换过去
+   # 在 plugins/luckone.microbreak.toml 末尾追加一个 [[versions]]，保留旧版本；
+   # version/package/sha256 必须与上面的 Release 完全一致。
+   git add plugins/luckone.microbreak.toml
+   git commit -m "Add luckone.microbreak $VERSION"
+   git push origin "add-luckone-microbreak-$VERSION"
+   ```
+
+   - 不要动其他插件的未合并分支；clone 目录有未提交改动时先处理干净，
+     不要 `checkout --force` 或丢弃别人的工作。
+   - `publishers/luckone.toml` 已存在（公钥与 `.secrets/luckone.pub` 一致）；
+     只有首次登记或更换密钥时才需要改。
+   - 本仓库没有 `marketplace/` 模板，登记信息以登记仓库中的 TOML 为准。
+
+4. **创建 / 更新 PR**（token 只在 shell 变量里，禁止 `echo`、写文件或提交）：
+
+   ```bash
+   token=$(printf 'protocol=https\nhost=github.com\n\n' | git credential fill | sed -n 's/^password=//p')
+   # 新建 PR：
+   curl -s -X POST -H "Authorization: Bearer $token" \
+     -H "Accept: application/vnd.github+json" \
+     https://api.github.com/repos/l0ng-ai/openidea-plugins/pulls \
+     -d '{"title":"Add luckone.microbreak '"$VERSION"'","head":"13989182073:add-luckone-microbreak-'"$VERSION"'","base":"main","body":"..."}'
+   # 已有 PR：PATCH /pulls/<number> 改 title/body；评审意见用
+   # POST /issues/<number>/comments 回复。
+   ```
+
+   - 外部贡献者 token 调 `requested_reviewers` 会返回 404，这是权限限制；
+     在 PR 评论里说明“已发布新版本，请复审”即可。
+   - 登记仓库合并后索引重建，OpenIDEA 约一小时内并入市场。
+
+**发版检查**：
+
+- tag 与 `plugin/plugin.toml` 的 `version` 一致，Release 已生成；
+- `.oiplugin` 的 SHA-256 与 `SHA256SUMS.txt` 一致；
+- 包内 `plugin.toml` 的版本、`change-notes` 正确；
+- 登记 PR 里的 `version` / `package` / `sha256` 与本地产物一致，旧版本条目未删。
+
+**私钥红线**：本地 `.secrets/luckone.key`（已 gitignore），对应 GitHub Actions
+secret `PUBLISHER_KEY`。绝不提交、绝不在聊天/截图里贴出；泄露时不要用旧密钥
+背书新密钥，直接申请吊销。
+
+**例外**：用户明确说“先别发版/先别提交/先别推送”时遵从用户指令，并在回复中
+说明改动仍在本地或哪个分支。
 
 ---
 
@@ -145,6 +212,9 @@ bash build.sh
 2. 最小改动，不要顺手重构。
 3. 改完必须 `bash ship.sh`；测试/推送失败如实报告。
 4. 不确定的地方先问，不要擅自扩大范围（尤其不要加网络、侧栏、账号体系）。
+5. **发版与上架全程由 AI 操作**：按 §六 打 tag、等签名包、更新登记仓库和 PR。
+   GitHub token 从本机 git 凭据管理器读取；只有平台权限限制（如
+   `requested_reviewers` 返回 404）才请用户点网页。
 
 ---
 
@@ -209,16 +279,19 @@ bash build.sh
 
 1. 改完 → 更新版本/`change-notes` → `bash ship.sh "<提交信息>"`（构建、测试、
    提交、推 GitHub `main` + `master`）。
-2. **发版前先等用户确认**；用户说可以后：
+2. **发版与上架由 AI 全程操作，不需要用户点网页或手动打 tag**，按 §六 执行：
    - 打 tag `vX.Y.Z` 并推 GitHub；
    - GitHub Actions `release.yml` 用 `PUBLISHER_KEY` 运行
      `openidea-plugin pack --publisher luckone`，上传 `.oiplugin` + `SHA256SUMS.txt`；
-   - 核对包内签名/公钥/SHA-256；
-   - 向 `l0ng-ai/openidea-plugins` 提 PR：`publishers/luckone.toml`（首次/换密钥）
-     + `plugins/luckone.<name>.toml`（version/package/sha256）；
+   - 等待并核对包内签名/公钥/SHA-256；
+   - 在登记仓库 `plugins/luckone.<name>.toml` 追加版本（保留旧版本），
+     `publishers/luckone.toml` 仅首次/换密钥时改；
+   - 用 GitHub API 提 PR 到 `l0ng-ai/openidea-plugins`（token 只在 shell 变量里）；
    - 维护者合并后，市场索引约一小时内更新。
-3. 旧版本条目要保留，方便旧 IDE 选择能加载的版本。
-4. **私钥**：本地 `.secrets/luckone.key`，GitHub Actions secret `PUBLISHER_KEY`；
+3. **例外**：用户明确说“先别发版/先别提交/先别推送”时遵从用户指令，并在回复中
+   说明改动仍在本地或哪个分支；不要自作主张扩大范围。
+4. 旧版本条目要保留，方便旧 IDE 选择能加载的版本。
+5. **私钥**：本地 `.secrets/luckone.key`，GitHub Actions secret `PUBLISHER_KEY`；
    绝不提交、绝不在聊天/截图里贴出。泄露时不要用旧密钥背书新密钥，直接申请吊销。
 
 ### 8.7 测试与质量
@@ -255,4 +328,4 @@ bash build.sh
 - [ ] 单元测试通过、真机验证（含多窗口切换后提醒窗口正确）
 - [ ] `docs/PROMOTION.md`
 - [ ] `bash ship.sh` 推送 GitHub main/master
-- [ ] 发版前征得用户确认；发版后登记仓库 PR
+- [ ] 发版与登记 PR 由 AI 全程操作（tag → 等签名包 → 登记仓库 PR，见 §六/§8.6）

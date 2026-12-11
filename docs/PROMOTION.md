@@ -58,10 +58,25 @@ GIF 脚本（15–25 秒）：
 - "为什么我不做番茄钟"：轻量、后台、合并提醒、零网络。
 - 真实使用反馈：收集 issue/邮件，迭代文案和默认值。
 
+## 发版流程（AI 全程操作）
+
+每次行为变化：更新 `plugin/plugin.toml` 版本与 `change-notes` → `bash ship.sh "<提交信息>"`，
+然后由 AI 按 `AGENTS.md` §六 继续完成发版，不需要用户打 tag 或点网页：
+
+1. `git tag vX.Y.Z && git push origin vX.Y.Z`；
+2. 等 GitHub Actions 的 `release.yml` 生成 `.oiplugin` + `SHA256SUMS.txt`；
+3. 下载并核对 SHA-256 与包内 `plugin.toml` 的版本/`change-notes`；
+4. 在本地 `D:\code\openidea-plugins-registry` 的 `plugins/luckone.microbreak.toml`
+   末尾追加 `[[versions]]`（保留旧版本），提交并推分支；
+5. 用 GitHub API 向 `l0ng-ai/openidea-plugins` 创建或更新 PR。
+
+用户不需要点网页；只有平台权限限制（如 `requested_reviewers` 返回 404）才请用户操作。
+私钥只在 `.secrets/luckone.key` 和 GitHub secret `PUBLISHER_KEY`，绝不提交或外发。
+
 ## 上架清单
 
-- [ ] 市场登记 PR（publishers/luckone.toml 已有；plugins/luckone.microbreak.toml 新增）
-- [ ] 包 SHA-256 核对
+- [ ] 市场登记 PR：`plugins/luckone.microbreak.toml` 追加版本（旧版本保留）
+- [ ] 包 SHA-256 与 Release 的 `SHA256SUMS.txt` 一致
 - [ ] GitHub Release + `SHA256SUMS.txt`
 - [ ] README 截图/GIF
 - [ ] 中英文概览
