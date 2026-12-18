@@ -163,6 +163,11 @@ struct Persisted {
     /// reclaimed instance still snoozes those items from the click time.
     #[serde(default)]
     pending: Vec<String>,
+    /// Unix milliseconds when the last reminder was shown and has not been
+    /// answered yet. While set, new reminders are suppressed so notification
+    /// balloons never pile up.
+    #[serde(default)]
+    unacked_since: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -270,6 +275,22 @@ impl MicroBreak {
         }
     }
 
+    /// Drops the pending items and treats the outstanding reminder as seen.
+    fn clear_pending(state: &mut Persisted) {
+        state.pending.clear();
+        state.unacked_since = None;
+    }
+
+    /// Returning to the editor (focus, open, save, or a plugin command) counts
+    /// as seeing the outstanding reminder, so later reminders can show again.
+    /// `pending` stays for a late "snooze" click on the still-visible balloon.
+    fn note_activity(&mut self) {
+        let mut state = self.state();
+        if state.unacked_since.take().is_some() {
+            self.save(&state);
+        }
+    }
+
     fn reset_missing(&self, state: &mut Persisted, settings: &Settings, now: u64) {
         for item in settings.enabled() {
             let due = state.next_due.get(item.care.key()).copied();
@@ -323,7 +344,21 @@ impl MicroBreak {
             return;
         }
 
+        if state.unacked_since.is_some() {
+            // The previous reminder is still unanswered: advance the schedule
+            // but do not stack another balloon on top of it.
+            for care in &due {
+                if let Some(item) = settings.item(*care) {
+                    state.next_due.insert(care.key().to_string(), now + item.interval_sec * 1000);
+                }
+            }
+            self.save(&state);
+            self.schedule_next(&state, &settings);
+            return;
+        }
+
         state.pending = due.iter().map(|care| care.key().to_string()).collect();
+        state.unacked_since = Some(now);
         self.pending_break_sec = due
             .iter()
             .filter_map(|care| settings.item(*care))
@@ -347,7 +382,8 @@ impl MicroBreak {
                     format!("Snooze {snooze} min")
                 },
                 "snooze",
-            ),
+            )
+            .argument("notification"),
             // A harmless third choice: the host puts its "don't show again" link
             // after the buttons, so this keeps a stray click away from it.
             NotificationAction::new(t("知道了", "Got it"), "ack"),
@@ -367,7 +403,7 @@ impl MicroBreak {
 
     fn start_break(&mut self) {
         let mut state = self.state();
-        state.pending.clear();
+        Self::clear_pending(&mut state);
         self.save(&state);
         let settings = Settings::load();
         let seconds = if self.pending_break_sec > 0 {
@@ -393,25 +429,25 @@ impl MicroBreak {
         );
         let settings = Settings::load();
         let mut state = self.state();
-        state.pending.clear();
+        Self::clear_pending(&mut state);
         self.save(&state);
         self.schedule_next(&state, &settings);
     }
 
-    fn snooze(&mut self) {
+    fn snooze(&mut self, from_notification: bool) {
         let settings = Settings::load();
         let mut state = self.state();
         let now = now_ms();
         let delay = settings.snooze_min * 60 * 1000;
-        if !state.pending.is_empty() {
+        if from_notification && !state.pending.is_empty() {
             // Notification action: these items were just due and their regular
             // deadline was already advanced by on_tick — snooze from now.
             for key in std::mem::take(&mut state.pending) {
                 state.next_due.insert(key, now + delay);
             }
         } else {
-            // Menu action without a recent reminder: delay each enabled item from
-            // its own deadline, leaving the relative schedule intact.
+            // Menu action: delay each enabled item from its own deadline,
+            // leaving the relative schedule intact.
             for item in settings.enabled() {
                 let due = state
                     .next_due
@@ -421,15 +457,16 @@ impl MicroBreak {
                 state.next_due.insert(item.care.key().to_string(), due.max(now) + delay);
             }
         }
+        Self::clear_pending(&mut state);
         self.save(&state);
         self.schedule_next(&state, &settings);
     }
 
     fn ack(&mut self) {
         let mut state = self.state();
-        if !state.pending.is_empty() {
-            state.pending.clear();
-                self.save(&state);
+        if !state.pending.is_empty() || state.unacked_since.is_some() {
+            Self::clear_pending(&mut state);
+            self.save(&state);
         }
     }
 
@@ -437,7 +474,7 @@ impl MicroBreak {
         let mut state = self.state();
         state.disabled_until = Some(now_ms() + 60 * 60 * 1000);
         state.paused = false;
-        state.pending.clear();
+        Self::clear_pending(&mut state);
         self.save(&state);
         let _ = host::cancel_schedule(TIMER_BREAK_END);
         // schedule_next keeps a tick armed for the expiry, so reminders resume
@@ -450,7 +487,7 @@ impl MicroBreak {
         let mut state = self.state();
         state.disabled_until = Some(now_ms() + 24 * 60 * 60 * 1000);
         state.paused = false;
-        state.pending.clear();
+        Self::clear_pending(&mut state);
         self.save(&state);
         let _ = host::cancel_schedule(TIMER_BREAK_END);
         let settings = Settings::load();
@@ -462,6 +499,7 @@ impl MicroBreak {
         let now = now_ms();
         state.paused = false;
         state.disabled_until = None;
+        Self::clear_pending(&mut state);
         let settings = Settings::load();
         self.reset_missing(&mut state, &settings, now);
         self.save(&state);
@@ -478,6 +516,7 @@ impl MicroBreak {
         let settings = Settings::load();
         let mut state = self.state();
         let now = now_ms();
+        state.unacked_since = None;
         self.reset_missing(&mut state, &settings, now);
         self.clamp_due(&mut state, &settings, now);
         self.save(&state);
@@ -493,6 +532,7 @@ impl Plugin for MicroBreak {
             EventKind::SettingsChanged,
             EventKind::EditorFocused,
             EventKind::FileOpened,
+            EventKind::FileSaved,
             EventKind::ProjectClosed,
         ] {
             if let Err(error) = host::subscribe(kind) {
@@ -513,13 +553,14 @@ impl Plugin for MicroBreak {
         host::remove_status_item(STATUS_ID);
     }
 
-    fn run_command(&mut self, id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
+    fn run_command(&mut self, id: &str, ctx: &Invocation, arg: Option<&str>) -> Result<Option<String>, Error> {
         if let Some(project) = ctx.project() {
             self.last_project = Some(project);
         }
+        self.note_activity();
         match id {
             "take-break" => self.start_break(),
-            "snooze" => self.snooze(),
+            "snooze" => self.snooze(arg == Some("notification")),
             "disable-today" => self.disable_today(),
             "pause-hour" => self.pause_hour(),
             "resume" => self.resume(),
@@ -539,10 +580,12 @@ impl Plugin for MicroBreak {
                     if let Some(project) = ctx.project() {
                         self.last_project = Some(project);
                     }
+                    self.note_activity();
                     // Refresh the status text/menu so a language change shows up as
                     // soon as the user is back in an editor, not only on the next tick.
                     self.refresh_status();
                 }
+                Event::FileSaved(_) => self.note_activity(),
                 Event::ProjectClosed(_) => self.last_project = None,
                 Event::Timer(id) if id == TIMER_TICK => self.on_tick(),
                 Event::Timer(id) if id == TIMER_BREAK_END => self.on_break_end(),
@@ -715,12 +758,84 @@ mod tests {
         plugin.on_tick();
         assert_eq!(plugin.state().pending, vec!["eyes".to_string()]);
 
-        plugin.snooze();
+        plugin.snooze(true);
         let state = plugin.state();
         let eyes = state.next_due["eyes"];
         assert!(eyes >= now + 5 * 60 * 1000 && eyes <= now + 5 * 60 * 1000 + 5_000, "eyes at {eyes}");
         assert_eq!(state.next_due["neck"], neck_due);
         assert!(state.pending.is_empty());
+        assert!(state.unacked_since.is_none());
+    }
+
+    #[test]
+    fn menu_snooze_ignores_stale_pending_items() {
+        let _host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = MicroBreak::default();
+        let now = now_ms();
+        let mut state = Persisted::default();
+        state.pending = vec!["eyes".into()];
+        state.next_due.insert("eyes".into(), now + 10 * 60 * 1000);
+        state.next_due.insert("neck".into(), now + 20 * 60 * 1000);
+        plugin.save(&state);
+
+        plugin.snooze(false);
+        let state = plugin.state();
+        let eyes = state.next_due["eyes"];
+        let neck = state.next_due["neck"];
+        assert!(eyes >= now + 15 * 60 * 1000 && eyes <= now + 15 * 60 * 1000 + 5_000, "eyes at {eyes}");
+        assert!(neck >= now + 25 * 60 * 1000 && neck <= now + 25 * 60 * 1000 + 5_000, "neck at {neck}");
+        assert!(state.pending.is_empty());
+    }
+
+    #[test]
+    fn unacked_reminder_suppresses_new_balloons_until_acknowledged() {
+        let host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = MicroBreak::default();
+        let now = now_ms();
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".into(), now.saturating_sub(1_000));
+        state.next_due.insert("neck".into(), now + 10 * 60 * 1000);
+        plugin.save(&state);
+
+        plugin.on_tick();
+        assert_eq!(host.notifications_with_actions().len(), 1);
+        assert!(plugin.state().unacked_since.is_some());
+
+        // Another item comes due while the first balloon is still unanswered:
+        // the schedule advances, but no second balloon is stacked.
+        let mut state = plugin.state();
+        state.next_due.insert("neck".into(), now.saturating_sub(1_000));
+        plugin.save(&state);
+        plugin.on_tick();
+        assert_eq!(host.notifications_with_actions().len(), 1, "suppressed while unacked");
+        assert!(plugin.state().next_due["neck"] > now, "suppressed item was rescheduled");
+
+        plugin.ack();
+        assert!(plugin.state().unacked_since.is_none());
+
+        let mut state = plugin.state();
+        state.next_due.insert("eyes".into(), now.saturating_sub(1_000));
+        plugin.save(&state);
+        plugin.on_tick();
+        assert_eq!(host.notifications_with_actions().len(), 2, "resumes after acknowledgement");
+    }
+
+    #[test]
+    fn editor_activity_acknowledges_an_outstanding_reminder() {
+        let _host = openidea_plugin::mock::MockHost::install();
+        let mut plugin = MicroBreak::default();
+        let now = now_ms();
+        let mut state = Persisted::default();
+        state.next_due.insert("eyes".into(), now.saturating_sub(1_000));
+        plugin.save(&state);
+
+        plugin.on_tick();
+        assert!(plugin.state().unacked_since.is_some());
+
+        plugin.note_activity();
+        let state = plugin.state();
+        assert!(state.unacked_since.is_none());
+        assert_eq!(state.pending, vec!["eyes".to_string()], "kept for a late snooze click");
     }
 
     #[test]

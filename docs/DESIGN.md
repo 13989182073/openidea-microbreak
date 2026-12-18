@@ -41,6 +41,11 @@
 - 一个 `tick` 定时器：醒来后找最早到期的项；为了状态栏倒计时，最多 60 秒醒一次。
 - 到点：收集所有 `next_due <= now + 1s` 的启用项，合并成一条通知；把每项
   `next_due = now + interval`；重新排期。
+- 未确认提醒：发出通知时记 `unacked_since`；上一条还没被处理前，再到期的项只推进
+  `next_due`，不再弹新通知，避免离开电脑后通知越堆越多。点通知按钮
+  （`ack` / `take-break` / `snooze`）、回到编辑器（`editor-focused` / `file-opened` /
+  `file-saved`）或修改设置后清除 `unacked_since`，恢复正常弹窗。`pending` 保留给
+  延迟点击的「延后」按钮。
 - `take-break`：用本次通知里最长的 `duration` 排 `break-end`，到点提示休息结束。
 - `snooze`：优先用持久化的 `pending`（本次通知到期的项），把它们设为 `now + snoozeMinutes`；
   没有待处理的通知时（状态栏菜单直接点），把每个启用项从各自 `next_due` 后移。
@@ -72,6 +77,8 @@
 
 宿主会在按钮后面追加自己的「不再显示」链接，点了会把整个插件通知组关掉。插件 API
 去不掉这个链接，所以把无害的「知道了」放在最后当缓冲：误点最多关掉当前弹窗。
+恢复通知分组：IDE `Settings › Notifications` 里把 Plugins 的显示方式改回 Balloon
+（气泡）；插件无权读写这个设置。
 
 ### 多窗口
 

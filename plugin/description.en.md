@@ -13,7 +13,8 @@ action menu. A notification with buttons appears when a break is due. Settings:
 - "Got it" only dismisses the balloon; it sits last to keep a stray click away from the IDE's own "Don't show again" link, which turns off all plugin notifications
 - After the IDE restarts, timing resumes or resets based on how long it was closed; with several project windows there is one shared timer, and reminders appear in the window you used last
 - No network permission, no data leaves your machine
-- Use × to dismiss one notification; "Don't show again" is the IDE's group switch and turns off all plugin notifications
+- Use × to dismiss one notification; "Don't show again" is the IDE's group switch and turns off all plugin notifications — turn Plugins back to Balloon in `Settings › Notifications` to restore
+- Reminders never stack while the last one is unanswered; clicking a notification button, returning to an editor or saving a file resumes them
 
 Defaults follow the American Optometric Association's 20-20-20 rule, Mayo Clinic / NHS advice to change posture every 20–30 minutes, and EU-OSHA guidance on micro-breaks from sitting. This plugin only reminds; it is not medical advice. See a clinician if pain persists or worsens.
 
